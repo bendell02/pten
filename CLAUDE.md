@@ -21,6 +21,9 @@ pytest
 pytest tests/test_keys.py
 pytest tests/test_wwmessager.py::test_app_msg_sender
 pytest tests/test_wwapi.py -k jsapi
+
+# 启动 GUI 控制台（需 pip install 'pten[gui]'，浏览器自动打开 127.0.0.1:7836，环境变量 PTEN_GUI_PORT 可覆盖端口）
+pten-gui        # 等价：python -m pten.gui
 ```
 
 测试默认从仓库根目录运行。`Keys` 按查找链解析配置文件（显式 `keys_filepath` → `PTEN_KEYS_FILE` 环境变量 → `./pten_keys.ini` → `~/.pten/pten_keys.ini`；前两级严格，后两级探测），token 缓存（`pten_token.json`）落在解析出的配置文件同目录，日志文件（`pten.log`）相对 CWD 解析。
@@ -59,6 +62,7 @@ pytest tests/test_wwapi.py -k jsapi
 - `utils.py` —— 包内公共工具函数（区别于 `tools/` 子包的对外工具），目前仅 `brief_for_log`：把消息体压成适合写日志的简述。
 - `notice.py` —— `Notice` 基类（默认 `report_func=print`）；`Birthday`（`lunardate` 农历 + 阳历，`apscheduler` 调度并自动排下一年，处理闰月）；`LLM`（通用 OpenAI 兼容 chat 客户端，接受 `base_url`/`api_key`/`model`；`provider="openai"` 时读 `[llm:openai]` 节（`base_url`/`api_key`/`model`），否则回落 `[notice]` 的 `llm_*`；显式参数始终优先于配置；取代 `Deepseek`）；`Deepseek`（仅 DeepSeek 的预设，OpenAI 客户端指向 DeepSeek base_url —— 已被 `LLM` 取代）；`Weather`（心知天气 seniverse API）。
 - `tools/` 工具子包：`pypi_stats.PypiStats` 查询 PyPI 包下载量（周/月/近180天）；`jev.Jev` 调用 TypeSafe AI 的 jev 模型（System One API，state + Choice/Score/Noul 结构化问题），配置解析顺序：显式参数 > `[jev]` 段 > SDK 默认值（api_key 另支持 `TYPESAFE_API_KEY` 环境变量；代理解析顺序：显式参数 > `[jev] proxy` > `[proxies]` 段，经 `httpx2.Client(proxy=...)` 注入）；`ai_gateway/` 子包是轻量级 LLM 凭证网关，复用 `wwcrypt.WXBizMsgCrypt` 的 SHA1 签名 + AES-CBC 加解密保护传输，server（`server.py` FastAPI 单端点 `POST /credentials`，纯发证不代理流量，依赖经 `pip install pten[ai_gateway]` 的 fastapi/uvicorn extras）按 `client_id` 从 `ai_gateway_server.ini` 查表下发 `api_key/url/model/expire_at`，agent 用 `AIGatewayClient` 取凭证后直连 LLM provider（内存+磁盘缓存，网关不可达降级到未过期缓存），`AIGatewayLLM` 是 OpenAI 兼容一行调用的薄便捷层。
+- `gui/` 子包：NiceGUI 机器人消息发送控制台，两页装配（企业微信 `/`、飞书 `/feishu`），每页仅 webhook_key（密码样式输入，缺省预填 `pten_keys.ini` 的机器人 key、可改）、消息文本框、发送按钮三件组件。`app.py` 直接装配并构造 `BotMsgSender`/`FsBotMsgSender`（显式传 webhook_key，按 `(类, key)` 缓存以保留限速队列）；只有 `app.py` / `__main__.py` import nicegui，`import pten` 不因此引入 GUI 依赖。
 
 ### 日志
 导入 `pten`（即各模块的 `from . import logger`）会执行 `src/pten/__init__.py`，配置一个具名 `logger`：彩色控制台 handler 加 30MB 滚动的 `pten.log` 文件 handler。包内代码用这个 `logger`，不用 `print`。

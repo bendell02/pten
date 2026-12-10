@@ -39,6 +39,10 @@ pten/
 │   │       ├── issuer.py      # 服务端发证纯逻辑 + 配置加载
 │   │       ├── server.py      # FastAPI HTTP 层（create_app 工厂）
 │   │       └── client.py      # AIGatewayClient + AIGatewayLLM
+│   ├── gui/               # NiceGUI 机器人消息发送控制台（pip install pten[gui]）
+│   │   ├── __init__.py    # 仅 docstring：import pten.gui 不加载 nicegui
+│   │   ├── app.py         # 两页装配（企业微信 / 飞书机器人发送），import nicegui
+│   │   └── __main__.py    # python -m pten.gui 入口
 │   ├── utils.py           # 公共工具函数（如 brief_for_log，供包内各模块共享）
 │   └── wwcrypt.py         # 回调消息加解密（vendored）
 ├── tests/                 # pytest 测试（conftest.py 会把 src/ 加入 sys.path）

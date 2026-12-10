@@ -23,7 +23,7 @@ with open("README.md", "r", "utf-8") as f:
 
 setup(
     name="pten",
-    version="0.4.22",
+    version="0.4.23",
     description="A tool to use WeWork(企业微信) and feishu(飞书) API quickly and easily",
     long_description=readme,
     long_description_content_type="text/markdown",
@@ -37,6 +37,13 @@ setup(
     extras_require={
         # ai_gateway 服务端依赖；客户端只需 requests + wwcrypt（已在 install_requires）
         "ai_gateway": ["fastapi", "uvicorn"],
+        # GUI 控制台依赖；SDK 本体不依赖 nicegui（import pten.gui 不触发其加载）
+        "gui": ["nicegui>=2.3"],
+    },
+    entry_points={
+        "console_scripts": [
+            "pten-gui = pten.gui.__main__:main",
+        ],
     },
     tests_require=test_requirements,
     classifiers=[

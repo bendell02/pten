@@ -14,6 +14,22 @@ pip install pten
 
 Or install from source.
 
+### GUI Console (optional)
+
+Send bot messages without writing code: install the GUI console and click through it in your browser.
+
+```bash
+pip install 'pten[gui]'   # installs pten plus the nicegui dependency
+pten-gui                  # start the console (equivalent: python -m pten.gui)
+```
+
+The browser opens `http://127.0.0.1:7836` automatically (an uncommon port to avoid conflicts with other local services; override it via the `PTEN_GUI_PORT` environment variable) with two pages:
+
+- **WeChat Work bot**: fill in the webhook key and message content, then send a bot text message
+- **Feishu bot**: same, sending a Feishu bot text message
+
+The webhook key input is masked like a password and pre-filled with the bot key from `pten_keys.ini` (editable).
+
 ## 2. Basic Usage -- Example of Sending Messages via Bot
 
 ### 2.1 Configuring the Configuration File

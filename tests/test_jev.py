@@ -1,4 +1,5 @@
-"""pten.tools.jev 的 mock 测试：配置解析、代理注入、ask 透传、环境变量回退。
+"""pten.tools.jev 的 mock 测试：配置解析、代理注入、ask 透传、环境变量回退、
+Box/图片适配（images 请求头自动注入）。
 
 不访问真实 API：TypeSafeClient / httpx2 全部 mock，配置用 tmp_path 下的临时 ini。
 """
@@ -10,7 +11,7 @@ import pytest
 from typesafe_sdk.constants import DEFAULT_TIMEOUT
 
 from pten.tools import jev
-from pten.tools.jev import Jev, Noul
+from pten.tools.jev import Box, Choice, Image, Jev, Noul
 
 
 @pytest.fixture(autouse=True)
@@ -336,6 +337,177 @@ def test_ask_with_dict_state(mocker, tmp_path):
     mock_client.return_value.system_one.assert_called_once_with(state, questions)
 
 
+# ---------------------------------------------------------------------------
+# Box / 图片资源适配：images 请求头自动注入
+# ---------------------------------------------------------------------------
+def test_ask_box_question_adds_images_header(mocker, tmp_path):
+    # Box 属 Dreamer-ready 特性，API 默认关闭，须带 TypeSafe-Danger-Zone-Images 头
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"mug": Box(instructions="the coffee mug in `photo`")}
+    j.ask({"photo": Image(b"fake-image-bytes")}, questions)
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_box_dict_question_adds_images_header(mocker, tmp_path):
+    # 原生 dict 形式（{"type": "box", ...}）的问题同样要识别
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"mug": {"type": "box", "instructions": "the coffee mug"}}
+    j.ask("text state, no image object, but box triggers the header", questions)
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_image_in_state_adds_images_header(mocker, tmp_path):
+    # state 直接是 Image（或 dict 里嵌 Image）时是纯文本问题也要带头
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"damaged": Noul(instructions="Is the product damaged?")}
+    j.ask(Image(b"fake-image-bytes"), questions)
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_image_reference_in_text_adds_images_header(mocker, tmp_path):
+    # attach_assets 场景：f-string 内嵌 <image:32位hex> 引用串，state 是纯 str
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    photo = Image(b"fake-image-bytes")
+    questions = {"damaged": Noul(instructions="Is the product damaged?")}
+    j.ask(f"Product: {photo}", questions)
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_image_in_question_adds_images_header(mocker, tmp_path):
+    # 问题的 instructions / criteria 里也能放 Image（Content 接受资源）
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    badge = Image(b"fake-image-bytes")
+    questions = {
+        "same_dog": Noul(instructions="Is the dog the same as in `badge`?"),
+        "coat": Choice(
+            instructions="What is the coat of the dog like?",
+            criteria={"short": badge, "long": None},
+        ),
+    }
+    j.ask("the dog photo", questions)
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_assets_kwarg_adds_images_header(mocker, tmp_path):
+    # 显式传 assets（键为引用串的图片表）必为图片请求
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    photo = Image(b"fake-image-bytes")
+    questions = {"damaged": Noul(instructions="Is the product damaged?")}
+    j.ask("check the product", questions, assets={str(photo): photo})
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "true"}
+
+
+def test_ask_text_only_omits_images_header(mocker, tmp_path):
+    # 纯文本请求不添 images 头、也不加 extra_headers 参数（原样透传）
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"is_billing": Noul(instructions="Is this about billing?")}
+    j.ask("I was charged twice", questions)
+
+    assert "extra_headers" not in mock_client.return_value.system_one.call_args.kwargs
+
+
+def test_ask_text_only_passes_user_headers_untouched(mocker, tmp_path):
+    # 纯文本请求时用户自带的 extra_headers 原样透传（不复制不篡改）
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    user_headers = {"X-Trace": "1"}
+    questions = {"is_billing": Noul(instructions="Is this about billing?")}
+    j.ask("I was charged twice", questions, extra_headers=user_headers)
+
+    assert (
+        mock_client.return_value.system_one.call_args.kwargs["extra_headers"]
+        is user_headers
+    )
+
+
+def test_ask_box_merges_user_extra_headers(mocker, tmp_path):
+    # 带 Box 时用户自带的 extra_headers 合并保留，images 头补进去
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"mug": Box(instructions="the coffee mug in `photo`")}
+    j.ask(
+        {"photo": Image(b"fake-image-bytes")},
+        questions,
+        extra_headers={"X-Trace": "1"},
+    )
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {
+        "X-Trace": "1",
+        "TypeSafe-Danger-Zone-Images": "true",
+    }
+
+
+def test_ask_box_respects_explicit_images_header(mocker, tmp_path):
+    # 用户已显式传同名头时不覆盖其取值（显式优先于自动注入）
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"mug": Box(instructions="the coffee mug in `photo`")}
+    j.ask(
+        {"photo": Image(b"fake-image-bytes")},
+        questions,
+        extra_headers={"TypeSafe-Danger-Zone-Images": "false"},
+    )
+
+    kwargs = mock_client.return_value.system_one.call_args.kwargs
+    assert kwargs["extra_headers"] == {"TypeSafe-Danger-Zone-Images": "false"}
+
+
+def test_ask_log_with_image_state(mocker, tmp_path, caplog):
+    # state 含 Image 时日志仍可写：json default=str 落成 <image:...> 引用串，
+    # 图片字节本身不落日志
+    ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
+    mocker.patch("pten.tools.jev.TypeSafeClient")
+    j = Jev(keys_filepath=ini)
+
+    questions = {"mug": Box(instructions="the coffee mug in `photo`")}
+    with caplog.at_level(logging.INFO, logger="pten"):
+        j.ask({"photo": Image(b"fake-image-bytes")}, questions)
+
+    assert "jev ask:" in caplog.text
+    assert "<image:" in caplog.text
+    assert "fake-image-bytes" not in caplog.text
+
+
 def test_close_and_context_manager(mocker, tmp_path):
     ini = write_ini(tmp_path, "[jev]\napi_key=apikey-ini\n")
     mock_client = mocker.patch("pten.tools.jev.TypeSafeClient")
@@ -370,11 +542,24 @@ def test_keys_injection(mocker):
 
 
 def test_reexport_primitives():
-    # Choice/Score/Noul 应可从 pten.tools.jev 直接导入（单一 import 站点）
+    # Choice/Score/Noul/Box/Image 应可从 pten.tools.jev 直接导入（单一 import 站点）
+    from typesafe_sdk import Box as SdkBox
     from typesafe_sdk import Choice as SdkChoice
+    from typesafe_sdk import Image as SdkImage
     from typesafe_sdk import Noul as SdkNoul
     from typesafe_sdk import Score as SdkScore
 
+    assert jev.Box is SdkBox
     assert jev.Choice is SdkChoice
-    assert jev.Score is SdkScore
+    assert jev.Image is SdkImage
     assert jev.Noul is SdkNoul
+    assert jev.Score is SdkScore
+
+
+def test_reexport_primitives_from_tools_package():
+    # 包级 pten.tools 同步 re-export，`from pten.tools import Box, Image` 可用
+    from pten.tools import Box as PkgBox
+    from pten.tools import Image as PkgImage
+
+    assert PkgBox is jev.Box
+    assert PkgImage is jev.Image

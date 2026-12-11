@@ -2,8 +2,10 @@
 
 import configparser
 import datetime
+import struct
 import threading
 import time
+import zlib
 
 import pytest
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -15,7 +17,7 @@ from pten.fs_bitable import FsBitable
 from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 from pten.keys import Keys
 from pten.notice import LLM, Birthday, Weather
-from pten.tools import Choice, Jev, Noul, Score
+from pten.tools import Box, Choice, Image, Jev, Noul, Score
 from pten.wwapi import BOT_API_TYPE, BotApi
 from pten.wwcrypt import WXBizMsgCrypt
 from pten.wwmessager import BotMsgSender
@@ -163,6 +165,61 @@ def test_jev_real():
     print("is_urgent:", response.answers["is_urgent"].noul)
     print("department:", response.answers["department"].choice)
     print("frustration:", response.answers["frustration"].score)
+
+
+def _box_png():
+    """生成 128x128 的 PNG：白底，正中央 64x64 红色方块（占 1/4~3/4）。
+
+    纯 stdlib（zlib + struct）手工打包 PNG，供 Box 真实测试用，
+    目标位置已知，便于校验返回的框比例是否合理。
+    """
+    width = height = 128
+
+    def chunk(tag, data):
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    row_white = b"\x00" + b"\xff\xff\xff" * width
+    # 每行像素前须置一个 filter 字节 0；红方块占列 32~96、行 32~96
+    row_marked = (
+        b"\x00" + b"\xff\xff\xff" * 32 + b"\xff\x00\x00" * 64 + b"\xff\xff\xff" * 32
+    )
+    raw = b"".join(row_marked if 32 <= y < 96 else row_white for y in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_jev_box_real():
+    # Box 真实调用：定位合成图片里的红色方块（pten 应自动带 images 请求头）
+    if not use_real_keys:
+        pytest.skip("use_real_keys is False")
+
+    jev = _real_client_or_skip(Jev)
+    questions = {
+        "square_visible": Noul(instructions="Is there a red square in `photo`?"),
+        "square": Box(instructions="the red square in `photo`"),
+    }
+    response = jev.ask({"photo": Image(_box_png())}, questions)
+    answers = response.answers
+    assert 0 <= answers["square_visible"].noul <= 1
+
+    box = answers["square"].box
+    for edge in ("top", "bottom", "left", "right"):
+        assert 0 <= getattr(box, edge) <= 1
+    assert box.left < box.right  # 左右、上下边各为图片宽高比例，顺序固定
+    assert box.top < box.bottom
+    print("square_visible:", answers["square_visible"].noul)
+    print("square box:", box.top, box.right, box.bottom, box.left)
+    print("square confidence:", answers["square"].confidence)
 
 
 def test_ww_weather_report():

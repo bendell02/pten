@@ -10,7 +10,8 @@ requires = [
     "openai",
     "pycryptodome",
     "requests",
-    "typesafe-sdk",
+    # jev 的 Box 问题类型 / Image 图片资源自 typesafe-sdk 0.7.5 起提供
+    "typesafe-sdk>=0.7.5",
 ]
 test_requirements = [
     "pytest>=3",
@@ -23,7 +24,7 @@ with open("README.md", "r", "utf-8") as f:
 
 setup(
     name="pten",
-    version="0.4.23",
+    version="0.4.24",
     description="A tool to use WeWork(企业微信) and feishu(飞书) API quickly and easily",
     long_description=readme,
     long_description_content_type="text/markdown",

@@ -3,7 +3,9 @@ pten.tools.jev
 ~~~~~~~~~~~~~~~~~~~~~
 
 调用 TypeSafe AI 的 jev 模型（System One API）：输入 state 和一组结构化
-问题（Choice / Score / Noul），返回代码可直接使用的类型化答案。
+问题（Choice / Score / Noul / Box），返回代码可直接使用的类型化答案。
+Box 定位图片中的目标（配合 :class:`~typesafe_sdk.Image` 图片资源使用），
+答案为四条边占图片宽高的比例（0~1）。
 
 https://docs.typesafe.ai/sdk/python
 """
@@ -11,16 +13,44 @@ https://docs.typesafe.ai/sdk/python
 import configparser
 import os
 import re
+from collections.abc import Mapping
 
 import httpx2
-from typesafe_sdk import Choice, Noul, Score, TypeSafeClient
+from typesafe_sdk import Box, Choice, Image, Noul, Score, TypeSafeClient
 from typesafe_sdk.constants import DEFAULT_TIMEOUT
 
 from .. import logger
 from ..keys import Keys
 from ..utils import brief_for_log
 
-__all__ = ["Choice", "Jev", "Noul", "Score"]
+__all__ = ["Box", "Choice", "Image", "Jev", "Noul", "Score"]
+
+# 图片与 Box 问题属「Dreamer-ready」特性（https://docs.typesafe.ai/primitives/box），
+# API 默认关闭，须带此请求头才放行；ask 检测到时自动补上
+IMAGES_HEADER = "TypeSafe-Danger-Zone-Images"
+
+# Image 呈现为 <image:32位hex> 引用串；文本里出现该串即说明引用了图片
+_IMAGE_REFERENCE_RE = re.compile(r"<image:[0-9a-f]{32}>")
+
+
+def _uses_images(value):
+    """递归检测 value（state / questions）里是否用到图片
+
+    命中任一即 True：Box 问题、Image 资源、内嵌 <image:hex> 引用串的文本。
+    """
+    if isinstance(value, (Image, Box)):
+        return True
+    if isinstance(value, str):
+        return bool(_IMAGE_REFERENCE_RE.search(value))
+    if isinstance(value, Mapping):
+        return value.get("type") == "box" or any(
+            _uses_images(v) for v in value.values()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_uses_images(item) for item in value)
+    if hasattr(type(value), "model_fields"):  # pydantic 问题对象，经 vars() 取字段
+        return any(_uses_images(v) for v in vars(value).values())
+    return False
 
 
 class Jev:
@@ -119,19 +149,28 @@ class Jev:
     def ask(self, state, questions, **kwargs):
         """问一组结构化问题，返回完整响应（answers / usage / request_id 等）
 
-        :param state: 提供给模型的上下文，str 或(JSON 兼容的) dict / list
-        :param questions: 问题集合，键为自定义问题名，值为
-            :class:`~typesafe_sdk.Noul` / :class:`~typesafe_sdk.Choice` /
-            :class:`~typesafe_sdk.Score`（可从本模块直接导入）
-        :param kwargs: 透传给 ``system_one`` 的其它参数，如 model / retry / timeout
+        :param state: 提供给模型的上下文，str 或(JSON 兼容的) dict / list，
+            也可放 :class:`~typesafe_sdk.Image` 图片资源（Box 问题须带图）
+        :param questions: 问题集合，键为自定义问题名，值为 Noul / Choice /
+            Score / Box（可从本模块直接导入）
+        :param kwargs: 透传给 ``system_one`` 的其它参数，如 model / retry /
+            timeout / assets / extra_headers
         :return: SystemOneResponse，答案在 ``response.answers["问题名"]``，
-            取值分别是 ``.noul`` / ``.choice`` / ``.score``
+            取值分别是 ``.noul`` / ``.choice`` / ``.score`` / ``.box``
+            （Box 为四条边占图片宽高的比例，另有 ``.confidence``）
+
+        检测到 Box 问题或图片时，自动补 ``TypeSafe-Danger-Zone-Images``
+        请求头（该特性 API 默认关闭；已显式传同名头时不覆盖）。
         https://docs.typesafe.ai/sdk/python/usage
         """
         question_names = ", ".join(questions)
         model_for_log = kwargs.get("model") or self.model or "(SDK 默认)"
         info = f"jev ask: model={model_for_log}, state={brief_for_log({'state': state})}, questions=[{question_names}]"
         logger.info(info)
+        if kwargs.get("assets") or _uses_images(state) or _uses_images(questions):
+            headers = dict(kwargs.get("extra_headers") or {})
+            headers.setdefault(IMAGES_HEADER, "true")
+            kwargs["extra_headers"] = headers
         return self.client.system_one(state, questions, **kwargs)
 
     def close(self):

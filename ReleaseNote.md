@@ -2,8 +2,11 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.4.24 - 20261211
+1. feat(tools): jev 适配 Box 问题类型
+
 ## v0.4.23 - 20261109
-1. feat(gui): 增加 NiceGUI 机器人消息发送控制台（`pip install pten[gui]`，`pten-gui` 启动，企业微信/飞书两页）
+1. feat(gui): 增加 NiceGUI 机器人消息发送控制台（`pip install pten[gui]`，`pten-gui` 启动）
 
 ## v0.4.22 - 20261020
 1. feat(fs_doc): 增加转移云文档所有者的 transfer_owner 方法

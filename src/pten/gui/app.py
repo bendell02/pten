@@ -9,7 +9,6 @@ NiceGUI 页面装配：机器人消息发送（企业微信 ``/``、飞书 ``/fe
 """
 
 import os
-import re
 
 from nicegui import run, ui
 
@@ -17,12 +16,10 @@ from ..base_api import ApiException
 from ..fs_messager import FsBotMsgSender
 from ..keys import Keys
 from ..wwmessager import BotMsgSender
+from . import mask_webhook_key
 
 # GUI 缺省监听端口：电话键盘上 pten 的按键序列（p=7, t=8, e=3, n=6），避开常见开发端口
 DEFAULT_GUI_PORT = 7836
-
-# 异常文本脱敏：requests 的异常会带出完整 URL（查询串/路径里的 webhook key），进 UI 前抹掉
-_KEY_MASK_RE = re.compile(r"(/hook/|\?key=)[^\s'\"]+")
 
 # sender 缓存：机器人的限速队列按实例计数，同一 webhook key 复用同一实例
 _senders = {}
@@ -75,23 +72,23 @@ def bot_page(title, section, sender_cls):
         content_input = (
             ui.textarea("要发送的内容", value="").classes("w-full").props("autogrow")
         )
+
         send_button = ui.button("发送", icon="send")
 
         async def do_send():
             key = key_input.value.strip()
-            if not key or not content_input.value.strip():
+            content = content_input.value.strip()
+            if not key or not content:
                 ui.notify("请先填写 webhook_key 和要发送的内容", type="warning")
                 return
             try:
                 # 发送是阻塞 HTTP 调用（限速时最长睡 ~60s），放线程池避免卡住事件循环
-                await run.io_bound(
-                    get_sender(sender_cls, key).send_text, content_input.value
-                )
+                await run.io_bound(get_sender(sender_cls, key).send_text, content)
             except ApiException as exc:
                 info = f"厂商返回错误: errcode {exc.errCode}, {exc.errMsg}"
                 ui.notify(info, type="warning")
             except Exception as exc:
-                masked = _KEY_MASK_RE.sub(r"\1***", str(exc))
+                masked = mask_webhook_key(str(exc))
                 ui.notify(f"发送失败: {masked}", type="negative")
             else:
                 ui.notify("发送成功", type="positive")

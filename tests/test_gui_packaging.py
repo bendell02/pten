@@ -10,6 +10,23 @@ def test_gui_import_without_nicegui():
     assert "nicegui" not in sys.modules
 
 
+def test_mask_webhook_key():
+    """脱敏：飞书 /hook/ 与企业微信 ?key= 两种形态都不泄露 key。"""
+    from pten.gui import mask_webhook_key
+
+    ww = "Max retries exceeded with url: /cgi-bin/webhook/send?key=abc123 (Caused by: ...)"
+    fs = "Max retries exceeded with url: /open-apis/bot/v2/hook/feishu-key-xyz"
+
+    assert (
+        mask_webhook_key(ww)
+        == "Max retries exceeded with url: /cgi-bin/webhook/send?key=*** (Caused by: ...)"
+    )
+    assert (
+        mask_webhook_key(fs)
+        == "Max retries exceeded with url: /open-apis/bot/v2/hook/***"
+    )
+
+
 def test_setup_declares_gui_extra():
     """setup.py 声明 gui extra（nicegui）与 pten-gui 命令行入口。"""
     from pathlib import Path

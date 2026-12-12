@@ -1,0 +1,31 @@
+version: '1.0'
+name: pr-pipeline
+displayName: PR 自动化测试
+stages:
+  - stage:
+    name: test
+    displayName: 单元测试
+    steps:
+      - step: build@python
+        name: run_pytest
+        displayName: 安装依赖并运行 pytest
+        # build@python 插件最高只带 Python 3.9，而 pten 要求 >=3.10（typesafe-sdk 要求 >=3.11），
+        # 因此用清华 TUNA 镜像安装固定版 Miniconda（自带 Python 3.12），后续安装与测试都走它
+        pythonVersion: '3.9'
+        commands:
+          - curl -sSL https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda/Miniconda3-py312_24.7.1-0-Linux-x86_64.sh -o miniconda.sh
+          - bash miniconda.sh -b -p ./miniconda3
+          - ./miniconda3/bin/python -m pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
+          # 运行时依赖 + ai_gateway extras（否则 test_ai_gateway_server.py 因缺 fastapi 被跳过）+ 测试依赖；
+          # gui extras（nicegui）测试不需要，不装。
+          # env -u PYTHONPATH：构建机会经 PYTHONPATH 注入只读挂载 /mnt/pipeline-tools（自带 Python 3.9 的
+          # pytest-html、typing_extensions 等），pip 会试图从中卸载 typing_extensions 而报
+          # Read-only file system，导致整个安装事务回滚；安装与测试都剥掉它，保证 Miniconda 环境自洽
+          - env -u PYTHONPATH ./miniconda3/bin/python -m pip install ".[ai_gateway]" "pytest>=3" "pytest-mock>=3" httpx
+          # conftest.py 默认 use_real_keys=False / enable_long_time_tests=False，真实 API 与长耗时测试自动跳过
+          - env -u PYTHONPATH ./miniconda3/bin/python -m pytest -v
+triggers:
+  pr:
+    branches:
+      include:
+        - master

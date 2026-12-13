@@ -1,0 +1,67 @@
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  # 允许在 Actions 页面手动触发，便于首次验证
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        # setup.py 声明 python_requires>=3.11（typesafe-sdk>=0.7.5 同样要求 >=3.11），矩阵从 3.11 起
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          # 仓库没有 requirements.txt，用 setup.py 的哈希作为 pip 缓存键
+          cache: pip
+          cache-dependency-path: setup.py
+
+      - name: 安装依赖
+        # 运行时依赖 + ai_gateway extras（否则 test_ai_gateway_server.py 因缺 fastapi 被跳过）+ 测试依赖；
+        # gui extras（nicegui）测试不需要，不装
+        run: python -m pip install ".[ai_gateway]" "pytest>=3" "pytest-mock>=3" httpx
+
+      - name: 运行 pytest
+        # conftest.py 默认 use_real_keys=False / enable_long_time_tests=False，真实 API 与长耗时测试自动跳过
+        run: python -m pytest -v tests
+
+      - name: 失败时发企业微信机器人通知
+        # GitHub Actions 原生支持条件步骤，无需 Gitee Go 侧的 trap 技巧；
+        # 未配置仓库 secret WW_WEBHOOK_KEY 时本步骤直接跳过（不发请求、不报错）
+        if: failure()
+        env:
+          WW_WEBHOOK_KEY: ${{ secrets.WW_WEBHOOK_KEY }}
+          REPO: ${{ github.repository }}
+          # PR 事件下 ref_name 为 <PR号>/merge、sha 为临时合并提交，回落到源分支名与 head sha
+          REF: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PY_VERSION: ${{ matrix.python-version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # 提交信息一律经 env 传入而非内插进 run 脚本，避免恶意提交信息注入 shell；
+          # head_commit 仅 push 事件存在，PR 事件回落 PR 标题（手动触发时为空）
+          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.pull_request.title }}
+        run: |
+          if [ -z "$WW_WEBHOOK_KEY" ]; then
+            echo "WW_WEBHOOK_KEY 未配置，跳过失败通知"
+            exit 0
+          fi
+          msg=$(printf '[pten CI] GitHub Actions 构建失败\n仓库: %s\n分支: %s\n提交: %s %s\nPython: %s\n详情: %s' \
+            "$REPO" "$REF" "${SHA:0:7}" "$(printf '%s\n' "$COMMIT_MSG" | head -1)" "$PY_VERSION" "$RUN_URL")
+          # 与 Gitee Go 侧同款：json.dumps 做转义，提交信息里的引号/换行不会破坏 payload
+          payload=$(python -c 'import json,sys; print(json.dumps({"msgtype": "text", "text": {"content": sys.argv[1]}}))' "$msg")
+          curl -sS -m 50 --connect-timeout 25 -X POST "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${WW_WEBHOOK_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "$payload"

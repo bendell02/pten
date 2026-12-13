@@ -29,7 +29,7 @@ pten v0.4.19 给 `tools` 子包新增了 `ai_gateway`——一个 LLM 凭证分�
 
 - agent 侧（客户端）：`pip install pten`。客户端只依赖 `requests` 和 pten 自带的 `wwcrypt`，都在主依赖里。
 - 服务端：`pip install pten[ai_gateway]`，extras 带 `fastapi`、`uvicorn`。
-- 需要 Python ≥ 3.10；也可源码安装：克隆仓库后 `pip install -e .`。
+- 需要 Python ≥ 3.11；也可源码安装：克隆仓库后 `pip install -e .`。
 - 验证客户端就绪：
 
 ```bash

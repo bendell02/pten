@@ -37,7 +37,7 @@
 pten 主页：[GitHub](https://github.com/bendell02/pten)（[Gitee 镜像](https://gitee.com/bendell02/pten)、[PyPI](https://pypi.org/project/pten/)）。本功能自 v0.4.20 起发布：
 
 ```bash
-pip install -U pten  # >= 0.4.20（v0.4.18 起要求 Python 3.10+，更早版本 3.8+）
+pip install -U pten  # >= 0.4.20（v0.4.25 起要求 Python 3.11+，v0.4.18~0.4.24 要求 3.10+，更早版本 3.8+）
 ```
 
 凭证放在 `pten_keys.ini` 的 `[fs]` 段，文档操作只需要 `app_id`/`app_secret` 两个键：

@@ -44,7 +44,7 @@ on_error() {
 }
 trap on_error ERR
 
-# build@python 插件最高只带 Python 3.9，而 pten 要求 >=3.10（typesafe-sdk 要求 >=3.11），
+# build@python 插件最高只带 Python 3.9，而 pten 要求 >=3.11，
 # 用清华 TUNA 镜像装固定版 Miniconda（自带 Python 3.12）；工作区复用且版本未变时跳过重装
 MINICONDA_STAMP="${MINICONDA_DIR}/.installer-$(basename "${MINICONDA_URL}")"
 if [ ! -x "${PY}" ] || [ ! -f "${MINICONDA_STAMP}" ]; then

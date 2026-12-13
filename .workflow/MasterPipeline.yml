@@ -9,7 +9,7 @@ stages:
       - step: build@python
         name: run_tests
         displayName: 安装依赖并运行 pytest
-        # build@python 插件最高只带 Python 3.9，而 pten 要求 >=3.10（typesafe-sdk 要求 >=3.11），
+        # build@python 插件最高只带 Python 3.9，而 pten 要求 >=3.11，
         # 脚本内用清华 TUNA 镜像安装固定版 Miniconda（自带 Python 3.12）
         pythonVersion: '3.9'
         commands:

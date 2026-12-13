@@ -26,7 +26,7 @@ pip install pten
 ```
 
 - 也可源码安装：克隆仓库后 `pip install -e .`。`typesafe-sdk` 已写进 `setup.py` 的依赖，会随 pten 自动装上（v0.4.24 起要求 `>=0.7.5`，`Box` / `Image` 自该版提供）。
-- 需要 Python ≥ 3.10。
+- 需要 Python ≥ 3.11。
 - pten 主页：[GitHub](https://github.com/bendell02/pten) ｜ [Gitee](https://gitee.com/bendell02/pten)
 
 ## 3. 配置 api_key

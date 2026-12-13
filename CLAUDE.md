@@ -9,7 +9,7 @@
 ## 常用命令
 
 ```bash
-# 可编辑安装（拉取依赖：apscheduler、httpx2、lunardate、openai、pycryptodome、requests、typesafe-sdk；要求 Python >= 3.10）
+# 可编辑安装（拉取依赖：apscheduler、httpx2、lunardate、openai、pycryptodome、requests、typesafe-sdk；要求 Python >= 3.11）
 pip install -e .
 # 测试依赖
 pip install "pytest>=3" "pytest-mock>=3"

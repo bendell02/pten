@@ -2,6 +2,11 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.4.25 - 20261213
+1. ci(github): 增加 GitHub Actions 自动化测试（Python 3.11~3.14 矩阵，失败时企业微信通知）
+2. ci(gitee): 提炼run_tests.sh脚本，并增加错误通知
+3. 注意：Python 最低版本由 3.10 提升至 3.11（typesafe-sdk>=0.7.5 要求）
+
 ## v0.4.24 - 20261211
 1. feat(tools): jev 适配 Box 问题类型
 

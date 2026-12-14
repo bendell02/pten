@@ -158,6 +158,8 @@ def test_tenant_api_error_response(mocker, fs_keys):
         api.refresh_access_token()
     assert exc_info.value.errCode == 10003
     assert exc_info.value.errMsg == "app not found"
+    # str() 带可读消息，供通用 except Exception 的调用方直接落日志
+    assert str(exc_info.value) == "errcode 10003: app not found"
 
 
 def test_tenant_api_delete_with_body(mocker, fs_keys):

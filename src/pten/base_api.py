@@ -23,7 +23,10 @@ from .keys import Keys
 
 
 class ApiException(Exception):
+    """厂商返回非成功码时抛出；str() 为「errcode <码>: <消息>」，通用 except 落日志时不再是空串。"""
+
     def __init__(self, errCode, errMsg):
+        super().__init__(f"errcode {errCode}: {errMsg}")
         self.errCode = errCode
         self.errMsg = errMsg
 

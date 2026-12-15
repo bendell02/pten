@@ -109,7 +109,9 @@ pten/
 - **分发**：按端点的 method 字段路由到 `POST` / `GET` / `POST_FILE` / `DELETE` / `PUT` / `DELETE_BODY` / `PATCH` 七种执行路径——GET 和 DELETE 把 `args` 拼成 query string（`_append_args`），POST、PUT、PATCH 和 DELETE_BODY 把 `args` 作为 JSON 请求体（PATCH 用于飞书 docx「更新块」，DELETE_BODY 用于飞书 docx「删除块」这类带请求体的 DELETE），POST_FILE 走 multipart 上传（`_post_file` 会摘掉 `Content-Type`，让 requests 自动生成 boundary；查询串的 type 参数可选——企业微信媒体上传传 type，飞书素材上传走纯表单、字段混排在 `files` 里）
 - **URL 构造**：`_make_url` = `BASE_URL` + shortUrl
 - **token 惰性替换**：`_append_token` 按 `TOKEN_PLACEHOLDERS` 声明的顺序找第一个命中的占位符，调对应 getter 替换进 URL
+- **请求前准备**：`_prepare(url, args)` 把 token 替换与 DEBUG 模式的调试 URL 改写/日志收在一处，供 `_http_post` / `_http_get` / `_http_delete` / `_http_request_body` 共用（`_post_file` 的 `args` 里装的是文件对象，只走 `_append_token`，因此 DEBUG 模式下也不会被 `_debug_url` 追加 `&debug=1`）
 - **厂商请求头钩子**：`_get_headers(url)` 默认返回空 dict，由厂商子类按需重写（飞书在这里注入 `Authorization: Bearer`）
+- **超时**：每个请求都带 `timeout`——普通请求取 `REQUEST_TIMEOUT`（缺省 `(15, 90)`，即连接 15s / 读取 90s），`POST_FILE` 上传素材取放宽的 `FILE_TIMEOUT`（缺省 `(15, 360)`）。两者都是类属性，子类或实例可覆写。requests 缺省 `timeout=None` 表示无限等待，网络黑洞（防火墙静默丢包、VPN/代理切换）时会把调用线程永久挂死：APScheduler 的 job 线程被逐个吃光后，定时提醒会静默停摆且进程不退出
 - **响应检查**：`_check_response` 读 `RESPONSE_CODE_FIELD` / `RESPONSE_MSG_FIELD`，非 0 抛 `ApiException(errCode, errMsg)`
 - **过期重试**：响应码落在 `TOKEN_EXPIRED_CODES` 里时，`_refresh_token` 调对应的 `refresh_*` 后重试，整个调用最多 3 轮
 
@@ -180,14 +182,15 @@ send_text("hello")
             1. 分发：POST → _http_post（GET/DELETE 把参数拼进 URL；POST_FILE 走
                multipart；DELETE_BODY 带 JSON 请求体）
             2. _make_url：BASE_URL + shortUrl
-            3. _append_token：按 TOKEN_PLACEHOLDERS 找命中占位符，调 getter 替换进 URL
+            3. _prepare → _append_token：按 TOKEN_PLACEHOLDERS 找命中占位符，调 getter 替换进 URL
                  · 飞书 TOKEN_PLACEHOLDERS 为空 → 本步 no-op
                  · （企业微信在此步把 ACCESS_TOKEN 换进 URL）
             4. _get_headers：飞书注入 Authorization: Bearer <tenant_access_token>
                  · get_access_token() → Keys 缓存命中直接用；miss 则 refresh 发真请求换取
                  · （企业微信 token 已在 URL，本步返回空 dict）
-            5. DEBUG_MODE：logger.debug 打印完整 URL（WW 还会 _debug_url 加 &debug=1）
-            6. requests.post(...)（proxies 支持 [proxies] 配置）
+            5. DEBUG_MODE：_prepare 内 logger.debug 打印完整 URL（WW 还会 _debug_url 加 &debug=1）
+            6. requests.post(...)（proxies 支持 [proxies] 配置；timeout 取 REQUEST_TIMEOUT，
+               POST_FILE 上传素材取放宽的 FILE_TIMEOUT）
             7. 过期？code ∈ TOKEN_EXPIRED_CODES(99991661/99991663) → _refresh_token 后回到 1.
                  · 飞书重写 _refresh_token 为直接 refresh_access_token
                    （URL 里没有 token 占位符，底座按占位符定位的方式不适用）

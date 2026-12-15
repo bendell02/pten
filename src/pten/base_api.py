@@ -5,7 +5,8 @@ pten.base_api
 企业微信（wwapi）与飞书（fs_api）API 层共用的 HTTP 调用基础设施。
 
 各厂商模块继承 :class:`AbstractApi`，并通过若干类属性提供配置：基础 URL、
-响应字段名、支持的 token 占位符集合、以及表示“token 已过期”的 errcode 集合。
+响应字段名、支持的 token 占位符集合、表示“token 已过期”的 errcode 集合、
+以及请求超时。
 
 请求头（如飞书的 Authorization: Bearer）由 :meth:`AbstractApi._get_headers`
 钩子按厂商注入。
@@ -56,6 +57,13 @@ class AbstractApi(object):
     # （如 SUITE_ACCESS_TOKEN 必须在 ACCESS_TOKEN 之前）。取第一个匹配项。
     TOKEN_PLACEHOLDERS = ()  # (占位符, getter 方法名) 组成的元组
     TOKEN_EXPIRED_CODES = ()  # 表示“token 过期，需刷新后重试”的 errcode 集合
+    # (连接超时, 读取超时)，单位秒。requests 缺省 timeout=None 表示无限等待，
+    # 网络黑洞（防火墙静默丢包、VPN/代理切换）时会把调用线程永久挂死：
+    # APScheduler 的 job 线程被吃光后定时提醒静默停摆，BotMsgSender 的有界
+    # 限速队列卡住后排空不动。子类或实例可覆写。
+    REQUEST_TIMEOUT = (15, 90)
+    # POST_FILE 上传素材（图片/语音/视频/文件）体积可达数十 MB，读超时单独放宽
+    FILE_TIMEOUT = (15, 360)
 
     def __init__(self, keys_filepath=None, keys: Keys = None):
         self.keys = keys if keys else Keys(keys_filepath)
@@ -168,59 +176,69 @@ class AbstractApi(object):
         """厂商特定的调试查询参数钩子。默认不做任何处理。"""
         return url
 
-    def _http_post(self, url, args):
+    def _prepare(self, url, args=None):
+        """发请求前的 URL 准备：token 占位符替换 + DEBUG 模式下的调试改写与日志。
+
+        各 ``_http_*`` 方法共用，避免同一段前置逻辑复制多份。
+        :param url: 含占位符的完整 URL
+        :param args: 带 JSON 请求体时传入，DEBUG 日志按查询串形式一并展示；
+                     GET / DELETE 无请求体时省略，仅记录 URL 本身
+        :return: 实际用于请求的 URL
+        """
         realUrl = self._append_token(url)
 
         if self.DEBUG_MODE is True:
             realUrl = self._debug_url(realUrl)
-            query_string = urlencode(args)
-            full_url = f"{realUrl}?{query_string}"
-            logger.debug(full_url)
+            if args is None:
+                logger.debug(realUrl)
+            else:
+                query_string = urlencode(args)
+                full_url = f"{realUrl}?{query_string}"
+                logger.debug(full_url)
+
+        return realUrl
+
+    def _http_post(self, url, args):
+        realUrl = self._prepare(url, args)
 
         return requests.post(
             realUrl,
             data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
             headers=self._get_headers(realUrl),
             proxies=self.proxies,
+            timeout=self.REQUEST_TIMEOUT,
         ).json()
 
     def _http_get(self, url):
-        realUrl = self._append_token(url)
-
-        if self.DEBUG_MODE is True:
-            realUrl = self._debug_url(realUrl)
-            logger.debug(realUrl)
+        realUrl = self._prepare(url)
 
         return requests.get(
-            realUrl, headers=self._get_headers(realUrl), proxies=self.proxies
+            realUrl,
+            headers=self._get_headers(realUrl),
+            proxies=self.proxies,
+            timeout=self.REQUEST_TIMEOUT,
         ).json()
 
     def _http_delete(self, url):
-        realUrl = self._append_token(url)
-
-        if self.DEBUG_MODE is True:
-            realUrl = self._debug_url(realUrl)
-            logger.debug(realUrl)
+        realUrl = self._prepare(url)
 
         return requests.delete(
-            realUrl, headers=self._get_headers(realUrl), proxies=self.proxies
+            realUrl,
+            headers=self._get_headers(realUrl),
+            proxies=self.proxies,
+            timeout=self.REQUEST_TIMEOUT,
         ).json()
 
     def _http_request_body(self, sender, url, args):
         """PUT / PATCH / DELETE_BODY 共用：args JSON 编码为请求体随请求发送。"""
-        realUrl = self._append_token(url)
-
-        if self.DEBUG_MODE is True:
-            realUrl = self._debug_url(realUrl)
-            query_string = urlencode(args)
-            full_url = f"{realUrl}?{query_string}"
-            logger.debug(full_url)
+        realUrl = self._prepare(url, args)
 
         return sender(
             realUrl,
             data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
             headers=self._get_headers(realUrl),
             proxies=self.proxies,
+            timeout=self.REQUEST_TIMEOUT,
         ).json()
 
     def _http_put(self, url, args):
@@ -252,7 +270,11 @@ class AbstractApi(object):
         headers.pop("Content-Type", None)
 
         return requests.post(
-            realUrl, files=files, proxies=self.proxies, headers=headers
+            realUrl,
+            files=files,
+            proxies=self.proxies,
+            headers=headers,
+            timeout=self.FILE_TIMEOUT,
         ).json()
 
     # -- 响应处理 --

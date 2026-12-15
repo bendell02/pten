@@ -61,6 +61,8 @@ pten-gui        # 等价：python -m pten.gui
 - **`TOKEN_PLACEHOLDERS` 有序**：更长/更具体的必须排前（`SUITE_ACCESS_TOKEN` 在 `ACCESS_TOKEN` 之前），取第一个命中。
 - **飞书 token 走请求头不走 URL**：`FsCorpApi._get_headers` 注入 `Authorization: Bearer`（token 端点自身跳过，避免递归），过期码靠重写 `_refresh_token` 刷新重试。
 - **`http_call` 七种分发**：GET/DELETE 把参数拼进 URL；POST/PUT/PATCH/DELETE_BODY 带 JSON 请求体（PATCH/DELETE_BODY 服务于飞书 docx 更新/删除块）；POST_FILE 走 multipart。
+- **所有请求带超时**：`REQUEST_TIMEOUT`（缺省 `(15, 90)`）与 POST_FILE 专用的 `FILE_TIMEOUT`（缺省 `(15, 360)`）都是 `AbstractApi` 类属性，子类或实例可覆写；新增 `_http_*` 方法时必须透传，requests 缺省 `timeout=None` 会无限等待。
+- **`_prepare(url, args)` 统一请求前处理**：token 占位符替换 + DEBUG 模式的调试 URL 改写与日志，各 `_http_*` 共用；`_post_file` 的 `args` 里是文件对象，只走 `_append_token`。
 - **响应与重试**：成功码非 `0` 抛 `ApiException`；token 过期码自动刷新并重试，最多 3 轮。
 - **列表接口共享 `fs_api.fetch_all_pages` 自动翻页**（`fs_bitable` 的 list/search 与 `fs_doc` 的 list_blocks/list_folder_files），条目/下一页标记键名可配；默认 `fetch_all=True` 聚合返回，`False` 单页原样返回。
 

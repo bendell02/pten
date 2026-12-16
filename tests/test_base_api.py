@@ -117,7 +117,7 @@ def test_prepare_replaces_token_and_applies_debug_url(mocker, key_filepath_examp
 
 
 def test_prepare_without_body_logs_url_only(mocker, key_filepath_example):
-    """GET/DELETE 无请求体：args 省略时日志只记 URL 本身。"""
+    """GET/DELETE 无请求体：args 省略或显式为 None 时日志只记 URL 本身，不触发 urlencode(None) 报错。"""
     api = TokenApi(key_filepath_example)
     api.DEBUG_MODE = True
     debug_log = mocker.patch("pten.base_api.logger.debug")
@@ -138,14 +138,3 @@ def test_prepare_skips_debug_when_disabled(mocker, key_filepath_example):
 
     assert real_url == "https://example.invalid/get?access_token=tok"
     debug_log.assert_not_called()
-
-
-def test_prepare_tolerates_missing_body(mocker, key_filepath_example):
-    """DEBUG 模式下 args 为 None 不应触发 urlencode(None) 报错。"""
-    api = TokenApi(key_filepath_example)
-    api.DEBUG_MODE = True
-    mocker.patch("pten.base_api.logger.debug")
-
-    real_url = api._prepare(URL_WITH_TOKEN, None)
-
-    assert real_url == "https://example.invalid/get?access_token=tok&debug=1"

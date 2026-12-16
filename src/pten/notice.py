@@ -269,9 +269,8 @@ class Deepseek(LLM):
 
 
 class Weather(Notice):
-    # (连接超时, 读取超时) 秒。requests 缺省 timeout=None 表示无限等待，
-    # 天气接口无响应时会把 APScheduler 的 job 线程挂死
-    _REQUEST_TIMEOUT = (15, 90)
+    # (连接超时, 读取超时) 秒，天气接口无响应时会把 APScheduler 的 job 线程挂死
+    REQUEST_TIMEOUT = (15, 90)
 
     def __init__(self, keys_filepath=None, **kwargs):
         super().__init__()
@@ -285,7 +284,8 @@ class Weather(Notice):
     def get_weather(self, city_code):
         url = f"https://api.seniverse.com/v3/weather/now.json?key={self.api_key}&location={city_code}&language=zh-Hans&unit=c"
 
-        response = requests.get(url, timeout=self._REQUEST_TIMEOUT)
+        proxies = self.keys.get_proxies()
+        response = requests.get(url, timeout=self.REQUEST_TIMEOUT, proxies=proxies)
         weather_json = json.loads(response.text)
         weather = weather_json["results"][0]["now"]
 

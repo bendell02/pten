@@ -2,6 +2,11 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.4.26 - 20261216
+1. fix(base_api): ApiException 补全 str() 消息，通用捕获落日志不再是空串
+2. feat(base_api): http访问设置超时参数
+3. refactor: 简化打印语句
+
 ## v0.4.25 - 20261213
 1. ci(github): 增加 GitHub Actions 自动化测试（Python 3.11~3.14 矩阵，失败时企业微信通知）
 2. ci(gitee): 提炼run_tests.sh脚本，并增加错误通知

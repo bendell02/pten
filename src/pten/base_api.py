@@ -41,7 +41,7 @@ def make_token_key(prefix: str, *credentials: str) -> str:
     return prefix + hashlib.sha1("".join(credentials).encode("utf-8")).hexdigest()
 
 
-class AbstractApi(object):
+class AbstractApi:
     """所有厂商 API 客户端的基类。
 
     子类通过类属性配置行为，并按需重写钩子方法（如 :meth:`get_access_token`、:meth:`_get_headers`）。
@@ -97,7 +97,7 @@ class AbstractApi(object):
         shortUrl = urlType[0]
         method = urlType[1]
         response = {}
-        for retryCnt in range(0, 3):
+        for retryCnt in range(3):
             if "POST" == method:
                 url = self._make_url(shortUrl)
                 response = self._http_post(url, args)
@@ -192,9 +192,7 @@ class AbstractApi(object):
             if args is None:
                 logger.debug(realUrl)
             else:
-                query_string = urlencode(args)
-                full_url = f"{realUrl}?{query_string}"
-                logger.debug(full_url)
+                logger.debug(f"{realUrl}?{urlencode(args)}")
 
         return realUrl
 

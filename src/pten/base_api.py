@@ -21,6 +21,7 @@ import requests
 
 from . import logger
 from .keys import Keys
+from .utils import mask_args, mask_url
 
 
 class ApiException(Exception):
@@ -180,6 +181,8 @@ class AbstractApi:
         """发请求前的 URL 准备：token 占位符替换 + DEBUG 模式下的调试改写与日志。
 
         各 ``_http_*`` 方法共用，避免同一段前置逻辑复制多份。
+        调试日志记替换前的模板 URL 与屏蔽后的请求体，真实凭证不落日志
+        （见 :func:`utils.mask_url` / :func:`utils.mask_args`）。
         :param url: 含占位符的完整 URL
         :param args: 带 JSON 请求体时传入，DEBUG 日志按查询串形式一并展示；
                      GET / DELETE 无请求体时省略，仅记录 URL 本身
@@ -189,10 +192,11 @@ class AbstractApi:
 
         if self.DEBUG_MODE is True:
             realUrl = self._debug_url(realUrl)
+            logUrl = mask_url(url)
             if args is None:
-                logger.debug(realUrl)
+                logger.debug(logUrl)
             else:
-                logger.debug(f"{realUrl}?{urlencode(args)}")
+                logger.debug(f"{logUrl}?{urlencode(mask_args(args))}")
 
         return realUrl
 

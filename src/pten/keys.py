@@ -48,8 +48,8 @@ class Keys:
         self.app_jsapi_ticket = None
         self.app_jsapi_ticket_expire_time = float("-inf")
 
-        # 根据当前配置文件中的 [globals] log_path 配置日志文件路径
-        setup_logging(log_path=self.get_log_path())
+        # 按 [globals] log_path / debug_mode 配置日志文件路径与级别
+        setup_logging(log_path=self.get_log_path(), debug=self.get_debug_mode())
 
         logger.info(f"keys_filepath : {self.keys_filepath}")
 

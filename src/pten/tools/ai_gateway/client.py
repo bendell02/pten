@@ -16,6 +16,7 @@ from openai import OpenAI
 from ... import logger
 from ...base_api import make_token_key
 from ...keys import Keys
+from ...utils import brief_text
 from ...wwcrypt import WXBizMsgCrypt
 from .protocol import ProtocolError, decrypt_message, encrypt_message, mask_api_key
 
@@ -258,7 +259,7 @@ class AIGatewayLLM:
 
     def get_completion(self, prompt):
         """问一个问题，返回模型回复文本。"""
-        logger.info(f"AIGatewayLLM prompt: {prompt}")
+        logger.info(f"AIGatewayLLM prompt: {brief_text(prompt)}")
         response = self.openai.chat.completions.create(
             model=self.model,
             messages=[

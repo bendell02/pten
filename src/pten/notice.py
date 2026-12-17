@@ -17,6 +17,7 @@ from openai import OpenAI
 
 from . import logger
 from .keys import Keys
+from .utils import brief_text
 
 
 class Notice:
@@ -238,7 +239,7 @@ class LLM(Notice):
             return None
 
     def get_completion(self, prompt):
-        logger.info(f"LLM prompt: {prompt}")
+        logger.info(f"LLM prompt: {brief_text(prompt)}")
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[

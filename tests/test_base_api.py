@@ -110,9 +110,9 @@ def test_prepare_replaces_token_and_applies_debug_url(mocker, key_filepath_examp
     real_url = api._prepare(URL_WITH_TOKEN, {"a": 1})
 
     assert real_url == "https://example.invalid/get?access_token=tok&debug=1"
-    # 带请求体时日志额外把 args 按查询串形式展示
+    # 日志记替换前的模板 URL（敏感参数已屏蔽），真实 token 不落日志
     logged = debug_log.call_args.args[0]
-    assert logged.startswith(real_url)
+    assert "access_token=<masked>" in logged
     assert "a=1" in logged
 
 
@@ -125,7 +125,40 @@ def test_prepare_without_body_logs_url_only(mocker, key_filepath_example):
     real_url = api._prepare(URL_WITH_TOKEN)
 
     assert real_url == "https://example.invalid/get?access_token=tok&debug=1"
-    assert debug_log.call_args.args[0] == real_url
+    assert debug_log.call_args.args[0] == "https://example.invalid/get?access_token=<masked>"
+
+
+def test_prepare_masks_secret_in_get_url(mocker, key_filepath_example):
+    """GET 取 token 的参数在进 _prepare 前已拼进 URL：corpsecret 须屏蔽，corpid 保留。"""
+    api = PlainApi(key_filepath_example)
+    api.DEBUG_MODE = True
+    debug_log = mocker.patch("pten.base_api.logger.debug")
+
+    url = api._append_args(
+        "https://example.invalid/gettoken",
+        {"corpid": "ww123", "corpsecret": "REAL-SECRET"},
+    )
+    api._prepare(url)
+
+    logged = debug_log.call_args.args[0]
+    assert "corpsecret=<masked>" in logged
+    assert "corpid=ww123" in logged
+
+
+def test_prepare_masks_secret_in_body(mocker, key_filepath_example):
+    """POST 请求体里的凭证字段（如飞书的 app_secret）在调试日志中屏蔽。"""
+    api = PlainApi(key_filepath_example)
+    api.DEBUG_MODE = True
+    debug_log = mocker.patch("pten.base_api.logger.debug")
+
+    api._prepare(
+        "https://example.invalid/post", {"app_id": "cli_x", "app_secret": "REAL-SECRET"}
+    )
+
+    logged = debug_log.call_args.args[0]
+    assert "app_id=cli_x" in logged
+    # <masked> 经 urlencode 后呈百分号编码形式
+    assert "app_secret=%3Cmasked%3E" in logged
 
 
 def test_prepare_skips_debug_when_disabled(mocker, key_filepath_example):

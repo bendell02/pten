@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -229,6 +230,21 @@ def test_get_debug_mode(key_filepath_example):
 
     keys_no_debug_mode = Keys("pten_keys_example_min.ini")
     assert keys_no_debug_mode.get_debug_mode() is False
+
+
+def test_debug_mode_sets_logger_level(tmp_path):
+    # debug_mode=true 时构造 Keys 应放开 DEBUG 级别，false 恢复 INFO
+    ini_debug = tmp_path / "keys_debug.ini"
+    ini_debug.write_text("[globals]\ndebug_mode=True\n", encoding="utf-8")
+    ini_no_debug = tmp_path / "keys_no_debug.ini"
+    ini_no_debug.write_text("[globals]\ndebug_mode=False\n", encoding="utf-8")
+    try:
+        Keys(str(ini_debug))
+        assert pten.logger.level == logging.DEBUG
+        Keys(str(ini_no_debug))
+        assert pten.logger.level == logging.INFO
+    finally:
+        pten.logger.setLevel(logging.INFO)
 
 
 def test_proxies(key_filepath_example):

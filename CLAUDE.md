@@ -51,7 +51,7 @@ pten-gui        # 等价：python -m pten.gui
 - `fs_bitable.py` / `fs_doc.py` —— 飞书多维表格 / 文档（docx）高层封装，路径占位符按调用替换。
 - `wwcrypt.py` —— 回调加解密 `WXBizMsgCrypt`，vendored 自 weworkapi_python。
 - `notice.py` —— 提醒助手：`Birthday`（农历+阳历，apscheduler 自动排下一年）/ `LLM`（OpenAI 兼容，配置读 `[llm:<name>]` 节或回落 `[notice] llm_*`，显式参数优先；取代 `Deepseek`）/ `Weather`（心知天气）。
-- `utils.py` —— 包内公共工具（目前仅 `brief_for_log`），区别于对外的 `tools/` 子包。
+- `utils.py` —— 包内公共工具（日志简述 `brief_for_log`/`brief_text`、敏感参数屏蔽 `mask_url`/`mask_args`），区别于对外的 `tools/` 子包。
 - `tools/` —— `PypiStats`（PyPI 下载量）、`Jev`（TypeSafe AI 结构化决策；配置：显式参数 > `[jev]` 段 > SDK 默认）、`ai_gateway/`（LLM 凭证网关：FastAPI server 只发证不代理流量，client 带缓存降级；`import pten.tools` 不触发 server）。
 - `gui/` —— NiceGUI 发送控制台（企业微信 `/`、飞书 `/feishu` 两页）；只有 `app.py`/`__main__.py` import nicegui，`import pten` 不引入 GUI 依赖。
 

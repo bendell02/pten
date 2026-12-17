@@ -265,3 +265,21 @@ def test_llm_get_completion(mocker, gw_keys):
     # 确认用网关下发的 model 调用
     args = mock_openai.return_value.chat.completions.create.call_args
     assert args.kwargs["model"] == "deepseek-v4-flash"
+
+
+def test_llm_prompt_log_truncated(mocker, gw_keys):
+    """超长 prompt 在 INFO 日志里截断，整段内容不落盘。"""
+    mocker.patch(
+        "pten.tools.ai_gateway.client.requests.post", return_value=_ok_response(BUNDLE)
+    )
+    fake_resp = MagicMock()
+    fake_resp.choices = [MagicMock(message=MagicMock(content="ok"))]
+    mock_openai = mocker.patch("pten.tools.ai_gateway.client.OpenAI")
+    mock_openai.return_value.chat.completions.create.return_value = fake_resp
+    info_log = mocker.patch("pten.tools.ai_gateway.client.logger.info")
+
+    llm = AIGatewayLLM(keys=gw_keys)
+    assert llm.get_completion("问" * 500) == "ok"
+
+    logged = next(c.args[0] for c in info_log.call_args_list if "prompt" in c.args[0])
+    assert "...<共 500 字符>" in logged

@@ -84,13 +84,20 @@ def _set_file_handler(path):
     return os.path.abspath(path)
 
 
-def setup_logging(log_path=None):
-    """配置日志文件 handler。
+def setup_logging(log_path=None, debug=None):
+    """配置日志文件 handler 与日志级别。
 
     :param log_path: 显式指定的日志文件路径。为空时使用默认值 ``<package>.log``（相对 CWD）。
+    :param debug: True 放开 DEBUG 级别，False 恢复 INFO，None（缺省）不调整。
+        Keys 按 ``[globals] debug_mode`` 传入，否则调试日志被 INFO 级别挡掉。
     日志初始化绝不能阻断 import pten，任何异常都回退到默认值。
     """
     global _current_log_path
+    # 级别调整放在路径判重之前：路径未变时 debug 开关也要生效
+    if debug is True:
+        logger.setLevel(logging.DEBUG)
+    elif debug is False:
+        logger.setLevel(logging.INFO)
     target = log_path or DEFAULT_LOG_PATH
     target_abs = os.path.abspath(target)
     if target_abs == _current_log_path:

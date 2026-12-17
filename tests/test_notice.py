@@ -115,6 +115,26 @@ def test_llm_default_from_notice(tmp_path):
     assert llm.system_prompt == "You are a helpful assistant"
 
 
+def test_llm_prompt_log_truncated(mocker, tmp_path):
+    # INFO 日志只记 prompt 的截断简述，整段不落盘
+    ini = tmp_path / "keys.ini"
+    ini.write_text(
+        "[notice]\nllm_base_url=https://x\nllm_api_key=sk-t\nllm_model=m\n",
+        encoding="utf-8",
+    )
+    mocker.patch("pten.notice.OpenAI")
+    info_log = mocker.patch("pten.notice.logger.info")
+    llm = LLM(keys_filepath=str(ini))
+    fake_resp = mocker.MagicMock()
+    fake_resp.choices = [mocker.MagicMock(message=mocker.MagicMock(content="ok"))]
+    llm.client.chat.completions.create.return_value = fake_resp
+
+    assert llm.get_completion("问" * 500) == "ok"
+
+    logged = next(c.args[0] for c in info_log.call_args_list if "LLM prompt" in c.args[0])
+    assert "...<共 500 字符>" in logged
+
+
 def test_weather(mocker):
     mock_get = mocker.patch("pten.notice.Weather.get_city_weather")
     mock_get.return_value = "good weather"

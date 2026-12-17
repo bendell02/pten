@@ -188,7 +188,8 @@ send_text("hello")
             4. _get_headers：飞书注入 Authorization: Bearer <tenant_access_token>
                  · get_access_token() → Keys 缓存命中直接用；miss 则 refresh 发真请求换取
                  · （企业微信 token 已在 URL，本步返回空 dict）
-            5. DEBUG_MODE：_prepare 内 logger.debug 打印完整 URL（WW 还会 _debug_url 加 &debug=1）
+            5. DEBUG_MODE：_prepare 内 logger.debug 打印替换前的模板 URL 与屏蔽后的请求体
+               （token/secret/webhook key 呈 <masked>；实际请求 URL 才走 _debug_url 加 &debug=1）
             6. requests.post(...)（proxies 支持 [proxies] 配置；timeout 取 REQUEST_TIMEOUT，
                POST_FILE 上传素材取放宽的 FILE_TIMEOUT）
             7. 过期？code ∈ TOKEN_EXPIRED_CODES(99991661/99991663) → _refresh_token 后回到 1.

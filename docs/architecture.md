@@ -96,7 +96,7 @@ pten/
 
 `Keys` 是所有其他模块唯一的配置依赖，负责三件事：
 
-- **定位并读取配置文件**：查找链（显式路径 → `PTEN_KEYS_FILE` → `./pten_keys.ini` → `~/.pten/pten_keys.ini`，前两级严格、后两级探测）由 `_resolve_keys_filepath` 实现；文件按 UTF-8 读，失败回落本机编码以兼容老的 GBK 文件。节（section）包括 `ww` / `fs` / `globals` / `proxies` / `notice` / `jev`，以及任意多个 `[llm:<name>]` provider 节（`list_llm_providers` 枚举）
+- **定位并读取配置文件**：查找链（显式路径 → `PTEN_KEYS_FILE` → `./pten_keys.ini` → `~/.pten/pten_keys.ini`，前两级严格、后两级探测）由 `_resolve_keys_filepath` 实现；文件按 UTF-8 读，失败回落本机编码以兼容老的 GBK 文件。节（section）包括 `ww` / `fs` / `globals` / `proxies` / `notice` / `jev`，以及任意多个 `[llm:<name>]` provider 节（`list_llm_providers` 枚举）。解析结果按文件 `(st_mtime_ns, st_size)` 指纹缓存复用（`_get_cfg`）：指纹未变时取 key 零磁盘 I/O，变了自动重读——「改了 keys 文件何时生效」有统一答案
 - **提供类型化读取**：`get_key` / `get_keys` / `get_debug_mode` / `get_log_path` / `get_proxies` / `get_bot_weebhook_key` / `get_contact_sync_secret` / `get_fs_receive_id*` 等
 - **持有 token/ticket 缓存**（详见第 6 节）：内存字典 + `pten_token.json` 持久化，两者都跟随最终解析出的配置文件所在目录
 
@@ -209,6 +209,8 @@ token（以及 jsapi ticket）的存取只发生在 `Keys` 里，API 子类通�
 - **双层缓存**：内存字典（同一个 `Keys` 实例生命周期内）+ `pten_token.json`（跨进程持久化）。两份都落在最终解析出的配置文件同目录，`~/.pten/pten_keys.ini` 的全局配置不会把 token 散落到各个运行目录
 - **过期**：7200 秒（飞书用 token 响应里的 `expire` 字段，缺省同为 7200）；内存与文件缓存带时间戳，`get_access_token` 先验过期再返回
 - **三段式**：`get_*`（查缓存）→ miss 时 `refresh_*`（真发请求）→ `Keys.save_*`（写回双层缓存）。底座的过期重试调的就是 `refresh_*`
+- **类型化异常**：`get_access_token` / `get_*_jsapi_ticket` 在缓存缺失、条目损坏或过期时统一抛 `TokenError`（`keys.py` 定义）；wwapi / fs_api 的 `get_*` 只 `except TokenError` 触发 `refresh_*`，其余异常是真 bug、照常上抛，不被「该刷新了」吞掉
+- **并发安全与自愈**：缓存文件读写在模块级锁（`_TOKEN_FILE_LOCK`）内进行，写入走「同目录临时文件 + `os.replace` 原子替换」（`_atomic_write_json`）——线程（主线程与 APScheduler job 线程）与进程（GUI 与脚本共享 `~/.pten`）并发时读不到半截文件；文件损坏或顶层非 JSON 对象时按空缓存处理（`_read_token_dict`），下一次写入整体重建，无需人工删文件
 - jsapi ticket（`get_corp_jsapi_ticket` / `get_app_jsapi_ticket`）走同一套机制，仅在 WW `CorpApi` 上有
 
 ## 7. 如何新增一个 API 端点

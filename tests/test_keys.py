@@ -1,11 +1,14 @@
+import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 import pten
-from pten.keys import Keys
+from pten.keys import Keys, TokenError
 
 
 def test_key_path_not_exist():
@@ -334,3 +337,195 @@ def test_list_llm_providers(tmp_path):
     keys = Keys(str(ini))
     # 按文件中出现顺序返回所有 [llm:<name>] 段的 name
     assert keys.list_llm_providers() == ["openai", "qwen"]
+
+
+# ---- INI 解析缓存：按文件指纹复用，不再每次 get_key 全量重读 ----
+
+
+def _make_keys(tmp_path):
+    """最小 keys 环境：INI 落在 tmp_path，token 缓存文件也重定向到 tmp_path"""
+    ini = tmp_path / "keys.ini"
+    _write_keys_ini(ini)
+    keys = Keys(str(ini))
+    keys.TOKEN_PATH = tmp_path / "pten_token.json"
+    return keys
+
+
+def test_ini_parsed_once_until_file_changes(tmp_path, monkeypatch):
+    # 指纹不变时多次取 key 零磁盘读；文件内容 + 指纹变化后自动重读
+    ini = tmp_path / "keys.ini"
+    _write_keys_ini(ini, corpid="old")
+    keys = Keys(str(ini))
+
+    read_paths = []
+    original_read = Keys._read_keys_file
+
+    def counting_read(self, cfg, path):
+        read_paths.append(path)
+        return original_read(self, cfg, path)
+
+    monkeypatch.setattr(Keys, "_read_keys_file", counting_read)
+
+    assert keys.get_key("ww", "corpid") == "old"
+    assert keys.get_keys("ww", ["corpid"]) == {"corpid": "old"}
+    # 构造时已加载过且文件未变：全部命中内存解析结果，不再读盘
+    assert read_paths == []
+
+    # 改写内容并显式推进 mtime（规避文件系统 mtime 粒度问题）→ 下次取 key 读到新值
+    _write_keys_ini(ini, corpid="new")
+    future = time.time() + 5
+    os.utime(ini, (future, future))
+    assert keys.get_key("ww", "corpid") == "new"
+    assert len(read_paths) == 1
+
+
+def test_get_key_missing_file_still_raises(tmp_path):
+    # 缓存化不改变「文件不存在」的报错行为
+    keys = Keys(str(tmp_path / "nope.ini"))
+    with pytest.raises(FileNotFoundError):
+        keys.get_key("ww", "corpid")
+
+
+def test_get_key_directory_path_raises_file_not_found(tmp_path):
+    # 目录当 keys 文件传入：stat 成功但非常规文件，仍报 FileNotFoundError（而非 KeyConfigError）
+    keys = Keys(str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        keys.get_key("ww", "corpid")
+
+
+# ---- token / ticket：类型化异常 TokenError ----
+
+
+def test_get_access_token_raises_token_error(tmp_path):
+    keys = _make_keys(tmp_path)
+
+    # 缓存文件不存在 → TokenError（调用方据此触发刷新）
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_x")
+
+    # 条目已过期 → TokenError
+    Keys.save_to_file(keys.TOKEN_PATH, "ww_x", {"access_token": "t", "expire_time": 1})
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_x")
+
+    # 条目结构损坏（缺 access_token 字段）→ TokenError，且不污染内存缓存
+    Keys.save_to_file(keys.TOKEN_PATH, "ww_y", {"expire_time": time.time() + 100})
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_y")
+    assert "ww_y" not in keys.access_tokens
+
+
+def test_token_file_oserror_becomes_token_error(tmp_path, monkeypatch):
+    # PermissionError 等环境异常（如杀软短暂独占缓存文件）也归一为 TokenError → 调用方可走刷新
+    keys = _make_keys(tmp_path)
+
+    def denied(*args, **kwargs):
+        raise PermissionError("locked by another process")
+
+    monkeypatch.setattr(Keys, "load_from_file", staticmethod(denied))
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_x")
+
+
+def test_jsapi_ticket_raises_token_error_and_roundtrips(tmp_path):
+    keys = _make_keys(tmp_path)
+
+    with pytest.raises(TokenError):
+        keys.get_corp_jsapi_ticket("ww_x")
+    with pytest.raises(TokenError):
+        keys.get_app_jsapi_ticket("ww_x")
+
+    keys.save_corp_jsapi_ticket("ww_x", "corp-ticket")
+    keys.save_app_jsapi_ticket("ww_x", "app-ticket")
+    assert keys.get_corp_jsapi_ticket("ww_x") == "corp-ticket"
+    assert keys.get_app_jsapi_ticket("ww_x") == "app-ticket"
+
+    # 内存缓存过期、磁盘条目也过期 → TokenError
+    keys.corp_jsapi_ticket_expire_time = 1
+    Keys.save_to_file(
+        keys.TOKEN_PATH,
+        "ww_x_corp_jsapi_ticket",
+        {"corp_jsapi_ticket": "t", "expire_time": 1},
+    )
+    with pytest.raises(TokenError):
+        keys.get_corp_jsapi_ticket("ww_x")
+
+
+# ---- token 缓存文件：损坏自愈 + 原子写 + 并发安全 ----
+
+
+def test_corrupted_token_cache_self_heals(tmp_path):
+    keys = _make_keys(tmp_path)
+    keys.TOKEN_PATH.write_text("{corrupted!!", encoding="utf-8")
+
+    # 读取路径：损坏文件视为无可用缓存 → TokenError，调用方可走刷新
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_x")
+    # load_from_file 对损坏文件按空 dict 处理 → KeyError（不再是 JSONDecodeError）
+    with pytest.raises(KeyError):
+        Keys.load_from_file(keys.TOKEN_PATH, "ww_x")
+
+    # 写入路径：合并损坏文件不再抛异常，直接重建为合法 JSON
+    keys.save_access_token("ww_x", "fresh-token")
+    data = json.loads(keys.TOKEN_PATH.read_text(encoding="utf-8"))
+    assert data["ww_x"]["access_token"] == "fresh-token"
+    assert keys.get_access_token("ww_x") == "fresh-token"
+
+
+def test_non_utf8_token_cache_self_heals(tmp_path):
+    keys = _make_keys(tmp_path)
+    keys.TOKEN_PATH.write_bytes(b'{"ww_x": {"access_token": "\xff\xfe\x9c garbage')
+
+    # 写入路径：UnicodeDecodeError 不是 OSError，此前会击穿 save_to_file；现按空缓存重建
+    keys.save_access_token("ww_y", "fresh-token")
+    data = json.loads(keys.TOKEN_PATH.read_text(encoding="utf-8"))
+    assert data["ww_y"]["access_token"] == "fresh-token"
+
+    # 读取路径同样按空缓存处理 → TokenError（不再是 UnicodeDecodeError）
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_x")
+
+
+def test_string_expire_time_entry_does_not_crash(tmp_path):
+    # 手工编辑/损坏条目：expire_time 为数字字符串。第一次 get 正常；
+    # 第二次命中内存缓存时比较不应再抛 TypeError（str > float）
+    keys = _make_keys(tmp_path)
+    entry = {"access_token": "t", "expire_time": str(time.time() + 3600)}
+    keys.TOKEN_PATH.write_text(json.dumps({"ww_x": entry}), encoding="utf-8")
+
+    assert keys.get_access_token("ww_x") == "t"
+    assert keys.get_access_token("ww_x") == "t"
+    # 内存缓存中的 expire_time 已归一化为 float
+    assert isinstance(keys.access_tokens["ww_x"]["expire_time"], float)
+
+
+def test_save_token_atomic_write_no_tmp_leftover(tmp_path):
+    keys = _make_keys(tmp_path)
+    for i in range(5):
+        keys.save_access_token(f"ww_{i}", f"t{i}")
+
+    # 原子替换不残留临时文件，内容为含全部键的合法 JSON
+    leftovers = [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"]
+    assert leftovers == []
+    data = json.loads(keys.TOKEN_PATH.read_text(encoding="utf-8"))
+    assert len(data) == 5
+
+
+def test_concurrent_save_token_cache_keeps_all_entries(tmp_path):
+    # 并发读改写（模拟主线程与 APScheduler job 线程同时刷 token）：
+    # 文件始终是合法 JSON，且所有条目都在（锁内读改写不丢更新）
+    keys = _make_keys(tmp_path)
+    threads_n, saves_n = 4, 25
+
+    def worker(i):
+        for j in range(saves_n):
+            Keys.save_to_file(keys.TOKEN_PATH, f"k_{i}_{j}", {"v": j})
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(threads_n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    data = json.loads(keys.TOKEN_PATH.read_text(encoding="utf-8"))
+    assert len(data) == threads_n * saves_n

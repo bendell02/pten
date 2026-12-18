@@ -43,7 +43,7 @@ pten-gui        # 等价：python -m pten.gui
 
 ### 模块速查
 
-- `keys.py` —— 其余模块唯一的配置依赖：查找链解析 + token/ticket 双层缓存（内存 + `pten_token.json`，键为 `ww_`/`fs_` + sha1(凭证)，7200s 过期）。公开类都接受可选 `keys: Keys` 注入，共享同一份缓存。
+- `keys.py` —— 其余模块唯一的配置依赖：查找链解析 + INI 按 mtime/size 指纹缓存复用 + token/ticket 双层缓存（内存 + `pten_token.json`，键为 `ww_`/`fs_` + sha1(凭证)，7200s 过期；文件写入锁内原子替换，损坏文件按空缓存自愈）。缓存缺失/损坏/过期统一抛 `TokenError`，wwapi/fs_api 只捕获它触发刷新。公开类都接受可选 `keys: Keys` 注入，共享同一份缓存。
 - `base_api.py` —— 共享 HTTP 底座：`http_call` 分发、URL 构造、token 替换、`_get_headers` 钩子、响应检查、过期重试；另有 `ApiException` 与 `make_token_key`。
 - `wwapi.py` / `fs_api.py` —— 端点字典（逻辑名 → `[shortUrl, method]`）+ 配置子类（WW：`BotApi`/`CorpApi`/`ServiceCorpApi`/`ServiceProviderApi`；飞书：`FsBotApi`/`FsCorpApi`）。
 - `wwmessager.py` / `fs_messager.py` —— 消息发送：webhook 机器人（WW `BotMsgSender` 用 `Queue` 自限速每分钟 20 条）+ 自建应用（WW `AppMsgSender` 按有无 `chatid` 路由；飞书 `FsAppMsgSender` 缺 `receive_id` 时回落 `[fs]` 配置的默认收件人，两者都缺不发请求、直接返回错误 dict）。

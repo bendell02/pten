@@ -8,7 +8,7 @@ This module implements the WeWork API. It is from https://github.com/sbzhu/wewor
 
 from . import base_api, logger
 from .base_api import make_token_key
-from .keys import Keys
+from .keys import Keys, TokenError
 
 
 class AbstractApi(base_api.AbstractApi):
@@ -378,7 +378,7 @@ class CorpApi(AbstractApi):
     def get_access_token(self):
         try:
             return self.keys.get_access_token(self._token_key)
-        except Exception as e:
+        except TokenError as e:
             logger.warning(f"{str(e)} refreshing access token...")
             return self.refresh_access_token()
 
@@ -398,7 +398,7 @@ class CorpApi(AbstractApi):
     def get_corp_jsapi_ticket(self):
         try:
             return self.keys.get_corp_jsapi_ticket(self._token_key)
-        except Exception as e:
+        except TokenError as e:
             logger.warning(f"{str(e)} refreshing corp jsapi ticket...")
             return self.refresh_corp_jsapi_ticket()
 
@@ -412,7 +412,7 @@ class CorpApi(AbstractApi):
     def get_app_jsapi_ticket(self):
         try:
             return self.keys.get_app_jsapi_ticket(self._token_key)
-        except Exception as e:
+        except TokenError as e:
             logger.warning(f"{str(e)} refreshing app jsapi ticket...")
             return self.refresh_app_jsapi_ticket()
 

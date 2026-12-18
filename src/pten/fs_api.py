@@ -8,7 +8,7 @@ This module implements the Feishu API.
 
 from . import base_api, logger
 from .base_api import make_token_key
-from .keys import Keys
+from .keys import Keys, TokenError
 
 
 def fetch_all_pages(
@@ -185,7 +185,7 @@ class FsCorpApi(FsAbstractApi):
     def get_access_token(self):
         try:
             return self.keys.get_access_token(self._token_key)
-        except Exception as e:
+        except TokenError as e:
             logger.warning(f"{e!s} refreshing access token...")
             return self.refresh_access_token()
 

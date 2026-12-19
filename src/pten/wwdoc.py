@@ -20,7 +20,7 @@ class Doc:
 
     def __init__(self, keys_filepath=None, keys: Keys = None, **kwargs):
         self.keys = keys if keys else Keys(keys_filepath)
-        self.api = CorpApi(keys_filepath, keys=keys)
+        self.api = CorpApi(keys_filepath, keys=self.keys)
 
     def create_doc(self, doc_type, doc_name, **kwargs):
         data = {"doc_type": doc_type, "doc_name": doc_name}

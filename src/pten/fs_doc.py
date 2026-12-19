@@ -36,7 +36,7 @@ class FsDoc:
 
     def __init__(self, keys_filepath=None, keys: Keys = None, **kwargs):
         self.keys = keys if keys else Keys(keys_filepath)
-        self.api = FsCorpApi(keys_filepath, keys=keys)
+        self.api = FsCorpApi(keys_filepath, keys=self.keys)
         # 最近一次编辑类请求的时间戳；初始值 0 保证首个请求不等待
         self._last_edit_time = 0.0
 

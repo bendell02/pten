@@ -158,7 +158,7 @@ class FsBotMsgSender(FsMsgSender):
         self, keys_filepath=None, webhook_key=None, keys: Keys = None, **kwargs
     ):
         super().__init__(keys_filepath, keys=keys, **kwargs)
-        self.api = FsBotApi(keys_filepath, webhook_key=webhook_key, keys=keys)
+        self.api = FsBotApi(keys_filepath, webhook_key=webhook_key, keys=self.keys)
         self.queue = Queue(20)  # 机器人消息频率限制为每分钟不超过20条消息
 
     def _send(
@@ -228,7 +228,7 @@ class FsAppMsgSender(FsMsgSender):
 
     def __init__(self, keys_filepath=None, keys: Keys = None, **kwargs):
         super().__init__(keys_filepath, keys=keys, **kwargs)
-        self.api = FsCorpApi(keys_filepath, keys=keys)
+        self.api = FsCorpApi(keys_filepath, keys=self.keys)
         # [fs] 可选配置默认接收者：未显式传 receive_id 的发送会发给它
         self.default_receive_id = self.keys.get_fs_receive_id()
         self.default_receive_id_type = self.keys.get_fs_receive_id_type()

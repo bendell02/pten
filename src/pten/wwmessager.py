@@ -213,7 +213,7 @@ class BotMsgSender(MsgSender):
         self, keys_filepath=None, webhook_key=None, keys: Keys = None, **kwargs
     ):
         super().__init__(keys_filepath, keys=keys, **kwargs)
-        self.api = BotApi(keys_filepath, webhook_key=webhook_key, keys=keys)
+        self.api = BotApi(keys_filepath, webhook_key=webhook_key, keys=self.keys)
         self.queue = Queue(20)  # 机器人消息频率限制为每分钟不超过20条消息
 
     def _get_media_id(self, media_type: str, p_media: Path):
@@ -393,7 +393,7 @@ class AppMsgSender(MsgSender):
         :param agentid: 应用id
         """
         super().__init__(keys_filepath, keys=keys, **kwargs)
-        self.api = CorpApi(keys_filepath, keys=keys)
+        self.api = CorpApi(keys_filepath, keys=self.keys)
         self.agentid = self.keys.get_app_agentid()
 
     def __list2str(self, datas=[]):

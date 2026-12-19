@@ -1,3 +1,4 @@
+from pten.keys import Keys
 from pten.wwcontact import Contact
 
 from .conftest import assert_ww_response
@@ -40,3 +41,15 @@ def test_contact(mocker):
 
     response = contact.get_tag_list()
     assert_ww_response(response)
+
+
+def test_contact_forwards_injected_keys():
+    """只注入 keys 不传 keys_filepath：CorpApi 应复用同一 Keys 实例。
+
+    corpid 与 contact_sync_secret 出自同一份配置，token 缓存共享
+    （对照 wwdoc.Doc 的转发行为）。构造过程不发请求。
+    """
+    keys = Keys("pten_keys_example.ini")
+    contact = Contact(keys=keys)
+    assert contact.api.keys is keys
+    assert contact.api.corpid == keys.get_key("ww", "corpid")

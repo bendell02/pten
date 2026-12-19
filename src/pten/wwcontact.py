@@ -24,7 +24,9 @@ class Contact:
         if contact_sync_secret is None:
             contact_sync_secret = self.keys.get_contact_sync_secret()
 
-        self.api = CorpApi(keys_filepath, corpsecret=contact_sync_secret)
+        self.api = CorpApi(
+            keys_filepath, corpsecret=contact_sync_secret, keys=self.keys
+        )
 
     def create_user(self, userid, name, **kwargs):
         data = {}

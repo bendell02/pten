@@ -118,12 +118,14 @@ class Keys:
         self._cfg_lock = threading.RLock()
         self.keys_filepath = Keys._resolve_keys_filepath(keys_filepath)
         self.TOKEN_PATH = self.keys_filepath.parent / "pten_token.json"
-        self.bot_weebhook_key = None
+        # section -> webhook_key：按段隔离，ww/fs 共享同一 Keys 实例时互不串扰
+        self.bot_weebhook_keys = {}
+        # token_key -> {"access_token", "expire_time"}
         self.access_tokens = {}
-        self.corp_jsapi_ticket = None
-        self.corp_jsapi_ticket_expire_time = float("-inf")
-        self.app_jsapi_ticket = None
-        self.app_jsapi_ticket_expire_time = float("-inf")
+        # token_key -> {"ticket", "expire_time"}：按凭证隔离，
+        # 多套凭证的 CorpApi 共享同一 Keys 实例时互不串扰
+        self.corp_jsapi_tickets = {}
+        self.app_jsapi_tickets = {}
 
         # 按 [globals] log_path / debug_mode 配置日志文件路径与级别
         setup_logging(log_path=self.get_log_path(), debug=self.get_debug_mode())
@@ -275,11 +277,16 @@ class Keys:
         return proxies
 
     def get_bot_weebhook_key(self, section="ww"):
-        if self.bot_weebhook_key is None:
-            key = self._get_local_keys(section=section, options=["webhook_key"])[0]
-            self.bot_weebhook_key = key
+        """读指定段的机器人 webhook_key；内存缓存按 section 隔离。
 
-        return self.bot_weebhook_key
+        单槽缓存会忽略 section：同一 Keys 注入给企业微信与飞书两个机器人时，
+        后初始化者会拿到前一家的 key，发送必失败且报错方向误导。
+        """
+        if section not in self.bot_weebhook_keys:
+            key = self._get_local_keys(section=section, options=["webhook_key"])[0]
+            self.bot_weebhook_keys[section] = key
+
+        return self.bot_weebhook_keys[section]
 
     def get_app_agentid(self):
         return self._get_local_keys(section="ww", options=["app_agentid"])[0]
@@ -392,55 +399,67 @@ class Keys:
         return value, expire_time
 
     def get_corp_jsapi_ticket(self, token_key):
-        """读取 corp jsapi ticket：内存缓存 → 磁盘缓存。
+        """读取 corp jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存。
 
         :raises TokenError: 缓存缺失、损坏或已过期
         """
         now = datetime.now().timestamp()
-        if self.corp_jsapi_ticket_expire_time > now:
-            return self.corp_jsapi_ticket
+        info = self.corp_jsapi_tickets.get(token_key)
+        if info and info.get("expire_time", float("-inf")) > now:
+            return info["ticket"]
 
         ticket_key = token_key + "_corp_jsapi_ticket"
         ticket, expire_time = self._load_cached_entry(
             ticket_key, "corp_jsapi_ticket", "ticket"
         )
-        self.corp_jsapi_ticket = ticket
-        self.corp_jsapi_ticket_expire_time = expire_time
+        self.corp_jsapi_tickets[token_key] = {
+            "ticket": ticket,
+            "expire_time": expire_time,
+        }
         return ticket
 
     def save_corp_jsapi_ticket(self, token_key, corp_jsapi_ticket):
         ticket_key = token_key + "_corp_jsapi_ticket"
-        self.corp_jsapi_ticket = corp_jsapi_ticket
-        self.corp_jsapi_ticket_expire_time = datetime.now().timestamp() + 7200
+        expire_time = datetime.now().timestamp() + 7200
+        self.corp_jsapi_tickets[token_key] = {
+            "ticket": corp_jsapi_ticket,
+            "expire_time": expire_time,
+        }
         ticket_info = {
             "corp_jsapi_ticket": corp_jsapi_ticket,
-            "expire_time": self.corp_jsapi_ticket_expire_time,
+            "expire_time": expire_time,
         }
         Keys.save_to_file(self.TOKEN_PATH, ticket_key, ticket_info)
 
     def get_app_jsapi_ticket(self, token_key):
-        """读取 app jsapi ticket：内存缓存 → 磁盘缓存。
+        """读取 app jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存。
 
         :raises TokenError: 缓存缺失、损坏或已过期
         """
         now = datetime.now().timestamp()
-        if self.app_jsapi_ticket_expire_time > now:
-            return self.app_jsapi_ticket
+        info = self.app_jsapi_tickets.get(token_key)
+        if info and info.get("expire_time", float("-inf")) > now:
+            return info["ticket"]
 
         ticket_key = token_key + "_app_jsapi_ticket"
         ticket, expire_time = self._load_cached_entry(
             ticket_key, "app_jsapi_ticket", "ticket"
         )
-        self.app_jsapi_ticket = ticket
-        self.app_jsapi_ticket_expire_time = expire_time
+        self.app_jsapi_tickets[token_key] = {
+            "ticket": ticket,
+            "expire_time": expire_time,
+        }
         return ticket
 
     def save_app_jsapi_ticket(self, token_key, app_jsapi_ticket):
         ticket_key = token_key + "_app_jsapi_ticket"
-        self.app_jsapi_ticket = app_jsapi_ticket
-        self.app_jsapi_ticket_expire_time = datetime.now().timestamp() + 7200
+        expire_time = datetime.now().timestamp() + 7200
+        self.app_jsapi_tickets[token_key] = {
+            "ticket": app_jsapi_ticket,
+            "expire_time": expire_time,
+        }
         ticket_info = {
             "app_jsapi_ticket": app_jsapi_ticket,
-            "expire_time": self.app_jsapi_ticket_expire_time,
+            "expire_time": expire_time,
         }
         Keys.save_to_file(self.TOKEN_PATH, ticket_key, ticket_info)

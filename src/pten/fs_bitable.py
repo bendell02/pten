@@ -79,7 +79,7 @@ class FsBitable:
 
     def __init__(self, keys_filepath=None, keys: Keys = None, **kwargs):
         self.keys = keys if keys else Keys(keys_filepath)
-        self.api = FsCorpApi(keys_filepath, keys=keys)
+        self.api = FsCorpApi(keys_filepath, keys=self.keys)
 
     def create_app(self, name=None, folder_token=None, time_zone=None, **kwargs):
         """创建一个多维表格（含一张空数据表）。

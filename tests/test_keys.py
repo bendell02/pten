@@ -267,6 +267,33 @@ def test_bot_weebhook_key(key_filepath_example):
     assert keys.get_bot_weebhook_key() == "7ande764-52a4-43d7-a252-05e8abcdb863"
 
 
+def test_bot_weebhook_key_isolated_by_section(key_filepath_example):
+    """同一 Keys 共享给 ww/fs 两个机器人时，各回各段的 key，缓存互不串扰。"""
+    ww_key = "7ande764-52a4-43d7-a252-05e8abcdb863"
+    fs_key = "cb46342e-4ecb-436c-b91d-6abcabc8c033e"
+
+    keys = Keys(key_filepath_example)
+    assert keys.get_bot_weebhook_key("ww") == ww_key
+    assert keys.get_bot_weebhook_key("fs") == fs_key
+
+    # 读取顺序无关：先 fs 后 ww（缺省段）同样各回各的
+    keys_reversed = Keys(key_filepath_example)
+    assert keys_reversed.get_bot_weebhook_key("fs") == fs_key
+    assert keys_reversed.get_bot_weebhook_key() == ww_key
+
+
+def test_bot_api_ww_fs_share_one_keys(key_filepath_example):
+    """复现原始症状：ww/fs 两个 BotApi 共享同一 Keys，各取各段 webhook_key。"""
+    from pten.fs_api import FsBotApi
+    from pten.wwapi import BotApi
+
+    keys = Keys(key_filepath_example)
+    ww_bot = BotApi(keys=keys)
+    fs_bot = FsBotApi(keys=keys)
+    assert ww_bot.webhook_key == "7ande764-52a4-43d7-a252-05e8abcdb863"
+    assert fs_bot.webhook_key == "cb46342e-4ecb-436c-b91d-6abcabc8c033e"
+
+
 def test_get_log_path_default(key_filepath_example):
     # pten_keys_example.ini 中 log_path 被注释掉，回退默认值
     keys = Keys(key_filepath_example)
@@ -441,7 +468,7 @@ def test_jsapi_ticket_raises_token_error_and_roundtrips(tmp_path):
     assert keys.get_app_jsapi_ticket("ww_x") == "app-ticket"
 
     # 内存缓存过期、磁盘条目也过期 → TokenError
-    keys.corp_jsapi_ticket_expire_time = 1
+    keys.corp_jsapi_tickets["ww_x"]["expire_time"] = 1
     Keys.save_to_file(
         keys.TOKEN_PATH,
         "ww_x_corp_jsapi_ticket",
@@ -449,6 +476,31 @@ def test_jsapi_ticket_raises_token_error_and_roundtrips(tmp_path):
     )
     with pytest.raises(TokenError):
         keys.get_corp_jsapi_ticket("ww_x")
+
+
+def test_jsapi_ticket_isolated_by_token_key(tmp_path):
+    """同一 Keys 被两套凭证共享时，corp/app ticket 各按 token_key 隔离。"""
+    keys = _make_keys(tmp_path)
+
+    keys.save_corp_jsapi_ticket("ww_a", "corp-a")
+    keys.save_corp_jsapi_ticket("ww_b", "corp-b")
+    keys.save_app_jsapi_ticket("ww_a", "app-a")
+    keys.save_app_jsapi_ticket("ww_b", "app-b")
+    assert keys.get_corp_jsapi_ticket("ww_a") == "corp-a"
+    assert keys.get_corp_jsapi_ticket("ww_b") == "corp-b"
+    assert keys.get_app_jsapi_ticket("ww_a") == "app-a"
+    assert keys.get_app_jsapi_ticket("ww_b") == "app-b"
+
+    # ww_a 的内存与磁盘条目都过期 → ww_a 抛 TokenError，ww_b 的命中不受影响
+    keys.corp_jsapi_tickets["ww_a"]["expire_time"] = 1
+    Keys.save_to_file(
+        keys.TOKEN_PATH,
+        "ww_a_corp_jsapi_ticket",
+        {"corp_jsapi_ticket": "corp-a", "expire_time": 1},
+    )
+    with pytest.raises(TokenError):
+        keys.get_corp_jsapi_ticket("ww_a")
+    assert keys.get_corp_jsapi_ticket("ww_b") == "corp-b"
 
 
 # ---- token 缓存文件：损坏自愈 + 原子写 + 并发安全 ----

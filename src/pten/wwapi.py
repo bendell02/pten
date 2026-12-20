@@ -6,9 +6,9 @@ This module implements the WeWork API. It is from https://github.com/sbzhu/wewor
 
 """
 
-from . import base_api, logger
+from . import base_api
 from .base_api import make_token_key
-from .keys import Keys, TokenError
+from .keys import Keys
 
 
 class AbstractApi(base_api.AbstractApi):
@@ -376,11 +376,9 @@ class CorpApi(AbstractApi):
         self._token_key = make_token_key("ww_", self.corpid, self.corpsecret)
 
     def get_access_token(self):
-        try:
-            return self.keys.get_access_token(self._token_key)
-        except TokenError as e:
-            logger.warning(f"{str(e)} refreshing access token...")
-            return self.refresh_access_token()
+        return self.keys.get_access_token(
+            self._token_key, refresh=self.refresh_access_token
+        )
 
     def refresh_access_token(self):
         response = self.http_call(
@@ -396,11 +394,9 @@ class CorpApi(AbstractApi):
         return access_token
 
     def get_corp_jsapi_ticket(self):
-        try:
-            return self.keys.get_corp_jsapi_ticket(self._token_key)
-        except TokenError as e:
-            logger.warning(f"{str(e)} refreshing corp jsapi ticket...")
-            return self.refresh_corp_jsapi_ticket()
+        return self.keys.get_corp_jsapi_ticket(
+            self._token_key, refresh=self.refresh_corp_jsapi_ticket
+        )
 
     def refresh_corp_jsapi_ticket(self):
         response = self.http_call(CORP_API_TYPE["GET_JSAPI_TICKET"])
@@ -410,11 +406,9 @@ class CorpApi(AbstractApi):
         return corp_jsapi_ticket
 
     def get_app_jsapi_ticket(self):
-        try:
-            return self.keys.get_app_jsapi_ticket(self._token_key)
-        except TokenError as e:
-            logger.warning(f"{str(e)} refreshing app jsapi ticket...")
-            return self.refresh_app_jsapi_ticket()
+        return self.keys.get_app_jsapi_ticket(
+            self._token_key, refresh=self.refresh_app_jsapi_ticket
+        )
 
     def refresh_app_jsapi_ticket(self):
         response = self.http_call(CORP_API_TYPE["GET_TICKET"], {"type": "agent_config"})

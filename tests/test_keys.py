@@ -4,6 +4,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -581,3 +582,118 @@ def test_concurrent_save_token_cache_keeps_all_entries(tmp_path):
 
     data = json.loads(keys.TOKEN_PATH.read_text(encoding="utf-8"))
     assert len(data) == threads_n * saves_n
+
+
+# ---- token 刷新：并发击穿保护（refresh_guard 双重检查锁定）----
+
+
+def _make_example_keys(tmp_path):
+    """example 假凭证的 Keys，token 缓存文件重定向到 tmp_path，避免污染仓库根目录"""
+    keys = Keys("pten_keys_example.ini")
+    keys.TOKEN_PATH = tmp_path / "pten_token.json"
+    return keys
+
+
+def test_refresh_guard_isolated_by_cache_key(tmp_path):
+    keys = _make_keys(tmp_path)
+
+    # 同键同锁，不同键不同锁
+    assert keys.refresh_guard("ww_x") is keys.refresh_guard("ww_x")
+    assert keys.refresh_guard("ww_x") is not keys.refresh_guard(
+        "ww_x_corp_jsapi_ticket"
+    )
+
+
+def test_get_access_token_with_refresh_callback(tmp_path):
+    # Keys 级「取或刷新」：未命中时在守卫锁内调 refresh 并返回其结果；命中则不调
+    keys = _make_keys(tmp_path)
+    calls = []
+
+    def refresh():
+        calls.append(1)
+        keys.save_access_token("ww_x", "fresh-token")
+        return "fresh-token"
+
+    assert keys.get_access_token("ww_x", refresh=refresh) == "fresh-token"
+    assert len(calls) == 1
+
+    # 缓存命中 → 不触发刷新
+    assert keys.get_access_token("ww_x", refresh=refresh) == "fresh-token"
+    assert len(calls) == 1
+
+    # 不传 refresh 时保持纯读取行为：未命中仍抛 TokenError
+    with pytest.raises(TokenError):
+        keys.get_access_token("ww_y")
+
+
+def test_concurrent_access_token_refresh_only_once(tmp_path, mocker):
+    # 并发击穿：线程在守卫锁上串行，只有第一个真正刷新，其余命中新缓存
+    from pten.wwapi import CorpApi
+
+    keys = _make_example_keys(tmp_path)
+    api = CorpApi(keys=keys)
+
+    threads_n = 8
+    barrier = threading.Barrier(threads_n)
+    refresh_calls = []
+    calls_lock = threading.Lock()
+
+    def slow_refresh():
+        with calls_lock:
+            refresh_calls.append(1)
+        time.sleep(0.05)  # 模拟网络往返，让其余线程都堆在过期缓存上
+        keys.save_access_token(api._token_key, "fresh-token")
+        return "fresh-token"
+
+    mocker.patch.object(api, "refresh_access_token", side_effect=slow_refresh)
+
+    results = []
+    results_lock = threading.Lock()
+
+    def worker():
+        barrier.wait()
+        token = api.get_access_token()
+        with results_lock:
+            results.append(token)
+
+    threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not any(t.is_alive() for t in threads)
+    assert len(refresh_calls) == 1
+    assert results == ["fresh-token"] * threads_n
+
+
+def test_ticket_refresh_nests_token_guard_no_deadlock(tmp_path, mocker):
+    # ticket 与 token 同时过期：ticket 刷新链路嵌套获取 token 锁，
+    # 锁按键隔离 → 不死锁（共用同一把不可重入的 Lock 则本用例会挂死）
+    from pten.wwapi import CorpApi
+
+    keys = _make_example_keys(tmp_path)
+    api = CorpApi(keys=keys)
+
+    def fake_get(url, *args, **kwargs):
+        if "gettoken" in url:
+            body = {"errcode": 0, "errmsg": "ok", "access_token": "fake-token"}
+        else:
+            body = {"errcode": 0, "errmsg": "ok", "ticket": "fake-ticket"}
+        return MagicMock(json=lambda: body)
+
+    mock_get = mocker.patch("requests.get", side_effect=fake_get)
+
+    result = {}
+
+    def run():
+        result["ticket"] = api.get_corp_jsapi_ticket()
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(timeout=10)
+
+    assert not t.is_alive(), "get_corp_jsapi_ticket 10s 未返回（嵌套刷新死锁？）"
+    assert result["ticket"] == "fake-ticket"
+    # token 与 ticket 各真实请求一次
+    assert mock_get.call_count == 2

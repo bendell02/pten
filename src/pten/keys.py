@@ -22,14 +22,18 @@ from . import DEFAULT_LOG_PATH, logger, setup_logging
 class TokenError(Exception):
     """token / ticket 缓存缺失、条目损坏或已过期时抛出的统一异常。
 
-    get_access_token / get_*_jsapi_ticket 只抛这一种异常；调用方只捕获它触发
-    刷新，其余异常是真 bug、照常上抛。
+    get_access_token / get_*_jsapi_ticket 只抛这一种异常；getter 内部捕获它
+    触发 refresh 回调（提供时），未提供 refresh 时直接抛给调用方。其余异常
+    是真 bug、照常上抛。
     """
 
 
 # token 缓存文件读写的进程内锁：多线程且多个 Keys 实例可能指向同一文件，故放模块级。
 # 跨进程写靠 _atomic_write_json 原子替换兜底，最坏互相覆盖条目、多刷新一次。
 _TOKEN_FILE_LOCK = threading.RLock()
+
+CORP_TICKET_SUFFIX = "_corp_jsapi_ticket"
+APP_TICKET_SUFFIX = "_app_jsapi_ticket"
 
 
 def _read_token_dict(file_path: Path) -> dict:
@@ -126,6 +130,9 @@ class Keys:
         # 多套凭证的 CorpApi 共享同一 Keys 实例时互不串扰
         self.corp_jsapi_tickets = {}
         self.app_jsapi_tickets = {}
+        # 缓存键 -> 刷新锁（见 refresh_guard）
+        self._refresh_locks = {}
+        self._refresh_locks_guard = threading.Lock()
 
         # 按 [globals] log_path / debug_mode 配置日志文件路径与级别
         setup_logging(log_path=self.get_log_path(), debug=self.get_debug_mode())
@@ -344,25 +351,54 @@ class Keys:
                 msg = f"Can not save token cache to {file_path}: {e}"
                 logger.warning(msg)
 
-    def get_access_token(self, token_key):
-        """读取 access token：内存缓存 → 磁盘缓存。
+    def refresh_guard(self, cache_key: str) -> threading.Lock:
+        """返回 cache_key 对应的刷新锁（同键同锁），cache_key 与缓存条目键一致。
 
-        :raises TokenError: 缓存缺失、损坏或已过期
+        三个缓存 getter 用它把「读缓存 → 未命中则刷新」包成临界区：过期瞬间
+        并发线程串行，只有第一个真正刷新，其余拿到锁后命中新缓存。ticket 的
+        锁键带后缀、与 token 锁隔离——ticket 刷新经 http_call 嵌套获取 token
+        锁，Lock 不可重入，共用一把会死锁。
+
+        锁按 Keys 实例隔离：多个 Keys 实例指向同一 pten_token.json 时互不互斥
+        （最坏多刷一次），跨实例去重靠调用方注入共享的 Keys。
         """
-        now = datetime.now().timestamp()
-        token_info = self.access_tokens.get(token_key)
-        if token_info and token_info.get("expire_time", float("-inf")) > now:
-            return token_info["access_token"]
+        with self._refresh_locks_guard:
+            return self._refresh_locks.setdefault(cache_key, threading.Lock())
 
-        access_token, expire_time = self._load_cached_entry(
-            token_key, "access_token", "access token"
-        )
-        # expire_time 存归一化后的 float：文件值可能是数字字符串，原样存入会让内存比较抛 TypeError
-        self.access_tokens[token_key] = {
-            "access_token": access_token,
-            "expire_time": expire_time,
-        }
-        return access_token
+    def get_access_token(self, token_key, refresh=None):
+        """读取 access token：内存缓存 → 磁盘缓存；未命中时在守卫锁内调 refresh
+        （无参回调，通常为 API 子类的 refresh_access_token），并发击穿只刷一次。
+
+        锁与复查不能挪进 refresh_*：base_api 按服务端过期码重试时直接调
+        refresh_*，那时本地缓存「未过期但已被服务端判废」，复查会返回脏 token、
+        废掉过期重试；refresh_* 须保持无条件刷新。
+        :param refresh: 无参回调，通常为 API 子类的 refresh_access_token；回调
+            须在刷新成功后回写缓存（调 save_access_token），否则锁上的等待线程
+            命不中新缓存，会逐个重复刷新
+        :raises TokenError: 缓存缺失、损坏或已过期，且未提供 refresh
+        """
+        with self.refresh_guard(token_key):
+            try:
+                now = datetime.now().timestamp()
+                token_info = self.access_tokens.get(token_key)
+                if token_info and token_info.get("expire_time", float("-inf")) > now:
+                    return token_info["access_token"]
+
+                access_token, expire_time = self._load_cached_entry(
+                    token_key, "access_token", "access token"
+                )
+                # expire_time 存归一化后的 float：文件值可能是数字字符串，原样存入会让内存比较抛 TypeError
+                self.access_tokens[token_key] = {
+                    "access_token": access_token,
+                    "expire_time": expire_time,
+                }
+                return access_token
+            except TokenError as e:
+                if refresh is None:
+                    raise
+                msg = f"{e!s} refreshing access token..."
+                logger.warning(msg)
+                return refresh()
 
     def save_access_token(self, token_key, access_token, expire=7200):
         """持久化 access token；expire 为有效期秒数，缺省 7200（2 小时）。
@@ -398,28 +434,40 @@ class Keys:
             raise TokenError(msg)
         return value, expire_time
 
-    def get_corp_jsapi_ticket(self, token_key):
-        """读取 corp jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存。
+    def get_corp_jsapi_ticket(self, token_key, refresh=None):
+        """读取 corp jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存；
+        refresh 机制同 get_access_token，锁键带 CORP_TICKET_SUFFIX 与 token 锁隔离。
 
-        :raises TokenError: 缓存缺失、损坏或已过期
+        :param refresh: 无参回调，通常为 CorpApi.refresh_corp_jsapi_ticket；回调
+            须在刷新成功后回写缓存（调 save_corp_jsapi_ticket），否则锁上的等待
+            线程命不中新缓存，会逐个重复刷新
+        :raises TokenError: 缓存缺失、损坏或已过期，且未提供 refresh
         """
-        now = datetime.now().timestamp()
-        info = self.corp_jsapi_tickets.get(token_key)
-        if info and info.get("expire_time", float("-inf")) > now:
-            return info["ticket"]
+        with self.refresh_guard(token_key + CORP_TICKET_SUFFIX):
+            try:
+                now = datetime.now().timestamp()
+                info = self.corp_jsapi_tickets.get(token_key)
+                if info and info.get("expire_time", float("-inf")) > now:
+                    return info["ticket"]
 
-        ticket_key = token_key + "_corp_jsapi_ticket"
-        ticket, expire_time = self._load_cached_entry(
-            ticket_key, "corp_jsapi_ticket", "ticket"
-        )
-        self.corp_jsapi_tickets[token_key] = {
-            "ticket": ticket,
-            "expire_time": expire_time,
-        }
-        return ticket
+                ticket_key = token_key + CORP_TICKET_SUFFIX
+                ticket, expire_time = self._load_cached_entry(
+                    ticket_key, "corp_jsapi_ticket", "ticket"
+                )
+                self.corp_jsapi_tickets[token_key] = {
+                    "ticket": ticket,
+                    "expire_time": expire_time,
+                }
+                return ticket
+            except TokenError as e:
+                if refresh is None:
+                    raise
+                msg = f"{e!s} refreshing corp jsapi ticket..."
+                logger.warning(msg)
+                return refresh()
 
     def save_corp_jsapi_ticket(self, token_key, corp_jsapi_ticket):
-        ticket_key = token_key + "_corp_jsapi_ticket"
+        ticket_key = token_key + CORP_TICKET_SUFFIX
         expire_time = datetime.now().timestamp() + 7200
         self.corp_jsapi_tickets[token_key] = {
             "ticket": corp_jsapi_ticket,
@@ -431,28 +479,40 @@ class Keys:
         }
         Keys.save_to_file(self.TOKEN_PATH, ticket_key, ticket_info)
 
-    def get_app_jsapi_ticket(self, token_key):
-        """读取 app jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存。
+    def get_app_jsapi_ticket(self, token_key, refresh=None):
+        """读取 app jsapi ticket：内存缓存（按 token_key 隔离）→ 磁盘缓存；
+        同 corp ticket，锁键带 APP_TICKET_SUFFIX。
 
-        :raises TokenError: 缓存缺失、损坏或已过期
+        :param refresh: 无参回调，通常为 CorpApi.refresh_app_jsapi_ticket；回调
+            须在刷新成功后回写缓存（调 save_app_jsapi_ticket），否则锁上的等待
+            线程命不中新缓存，会逐个重复刷新
+        :raises TokenError: 缓存缺失、损坏或已过期，且未提供 refresh
         """
-        now = datetime.now().timestamp()
-        info = self.app_jsapi_tickets.get(token_key)
-        if info and info.get("expire_time", float("-inf")) > now:
-            return info["ticket"]
+        with self.refresh_guard(token_key + APP_TICKET_SUFFIX):
+            try:
+                now = datetime.now().timestamp()
+                info = self.app_jsapi_tickets.get(token_key)
+                if info and info.get("expire_time", float("-inf")) > now:
+                    return info["ticket"]
 
-        ticket_key = token_key + "_app_jsapi_ticket"
-        ticket, expire_time = self._load_cached_entry(
-            ticket_key, "app_jsapi_ticket", "ticket"
-        )
-        self.app_jsapi_tickets[token_key] = {
-            "ticket": ticket,
-            "expire_time": expire_time,
-        }
-        return ticket
+                ticket_key = token_key + APP_TICKET_SUFFIX
+                ticket, expire_time = self._load_cached_entry(
+                    ticket_key, "app_jsapi_ticket", "ticket"
+                )
+                self.app_jsapi_tickets[token_key] = {
+                    "ticket": ticket,
+                    "expire_time": expire_time,
+                }
+                return ticket
+            except TokenError as e:
+                if refresh is None:
+                    raise
+                msg = f"{e!s} refreshing app jsapi ticket..."
+                logger.warning(msg)
+                return refresh()
 
     def save_app_jsapi_ticket(self, token_key, app_jsapi_ticket):
-        ticket_key = token_key + "_app_jsapi_ticket"
+        ticket_key = token_key + APP_TICKET_SUFFIX
         expire_time = datetime.now().timestamp() + 7200
         self.app_jsapi_tickets[token_key] = {
             "ticket": app_jsapi_ticket,

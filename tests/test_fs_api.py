@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -94,6 +96,44 @@ def test_get_tenant_access_token_refresh_when_expired(mocker, fs_keys):
     )
 
     assert api.get_access_token() == "t-fake"
+
+
+def test_concurrent_token_refresh_only_once(mocker, fs_keys):
+    # 并发击穿：线程在守卫锁上串行，只有第一个真正刷新（见 Keys.refresh_guard）
+    api = FsCorpApi(keys=fs_keys)
+
+    threads_n = 8
+    barrier = threading.Barrier(threads_n)
+    refresh_calls = []
+    calls_lock = threading.Lock()
+
+    def slow_refresh():
+        with calls_lock:
+            refresh_calls.append(1)
+        time.sleep(0.05)  # 模拟网络往返，让其余线程都堆在过期缓存上
+        fs_keys.save_access_token(api._token_key, "t-fake")
+        return "t-fake"
+
+    mocker.patch.object(api, "refresh_access_token", side_effect=slow_refresh)
+
+    results = []
+    results_lock = threading.Lock()
+
+    def worker():
+        barrier.wait()
+        token = api.get_access_token()
+        with results_lock:
+            results.append(token)
+
+    threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not any(t.is_alive() for t in threads)
+    assert len(refresh_calls) == 1
+    assert results == ["t-fake"] * threads_n
 
 
 def test_tenant_api_authorization_header(mocker, fs_keys):
@@ -194,7 +234,11 @@ def test_tenant_api_patch(mocker, fs_keys):
     api = FsCorpApi(keys=fs_keys)
     fs_keys.save_access_token(api._token_key, "t-fake")
     mock_patch = mocker.patch("requests.patch")
-    mock_patch.return_value.json.return_value = {"code": 0, "msg": "success", "data": {}}
+    mock_patch.return_value.json.return_value = {
+        "code": 0,
+        "msg": "success",
+        "data": {},
+    }
 
     response = api.http_call(
         ["docx/v1/documents/doxcnA/blocks/doxcnB", "PATCH"],

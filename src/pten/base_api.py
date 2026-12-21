@@ -18,10 +18,11 @@ import json
 from urllib.parse import urlencode
 
 import requests
+from requests.utils import guess_filename
 
 from . import logger
 from .keys import Keys
-from .utils import mask_args, mask_url
+from .utils import brief_text, mask_args, mask_url
 
 
 class ApiException(Exception):
@@ -98,21 +99,19 @@ class AbstractApi:
         shortUrl = urlType[0]
         method = urlType[1]
         response = {}
-        for retryCnt in range(3):
+        for _ in range(3):
             if "POST" == method:
                 url = self._make_url(shortUrl)
                 response = self._http_post(url, args)
             elif "GET" == method:
                 url = self._make_url(shortUrl)
-                url = self._append_args(url, args)
-                response = self._http_get(url)
+                response = self._http_get(url, args)
             elif "POST_FILE" == method:
                 url = self._make_url(shortUrl)
                 response = self._post_file(url, args)
             elif "DELETE" == method:
                 url = self._make_url(shortUrl)
-                url = self._append_args(url, args)
-                response = self._http_delete(url)
+                response = self._http_delete(url, args)
             elif "PUT" == method:
                 url = self._make_url(shortUrl)
                 response = self._http_put(url, args)
@@ -130,7 +129,6 @@ class AbstractApi:
             # 检查 token 是否过期
             if self._token_expired(response.get(self.RESPONSE_CODE_FIELD)):
                 self._refresh_token(shortUrl)
-                retryCnt += 1
                 continue
             else:
                 break
@@ -140,15 +138,16 @@ class AbstractApi:
     # -- URL 构造 --
     @staticmethod
     def _append_args(url, args):
-        if args is None:
+        """把查询参数百分号编码后拼进 URL。
+
+        仅供「args 作 JSON 请求体、查询参数须另行拼 URL」的高层端点使用
+        （fs_bitable / fs_doc）；GET / DELETE 的查询参数走 requests ``params=``。
+        """
+        if not args:
             return url
 
-        for key, value in args.items():
-            if "?" in url:
-                url += "&" + key + "=" + str(value)
-            else:
-                url += "?" + key + "=" + str(value)
-        return url
+        sep = "&" if "?" in url else "?"
+        return url + sep + urlencode(args)
 
     @classmethod
     def _make_url(cls, shortUrl):
@@ -184,8 +183,8 @@ class AbstractApi:
         调试日志记替换前的模板 URL 与屏蔽后的请求体，真实凭证不落日志
         （见 :func:`utils.mask_url` / :func:`utils.mask_args`）。
         :param url: 含占位符的完整 URL
-        :param args: 带 JSON 请求体时传入，DEBUG 日志按查询串形式一并展示；
-                     GET / DELETE 无请求体时省略，仅记录 URL 本身
+        :param args: JSON 请求体或 GET/DELETE 查询参数，DEBUG 日志按查询串展示；
+                     省略或为空时仅记录 URL 本身
         :return: 实际用于请求的 URL
         """
         realUrl = self._append_token(url)
@@ -193,55 +192,68 @@ class AbstractApi:
         if self.DEBUG_MODE is True:
             realUrl = self._debug_url(realUrl)
             logUrl = mask_url(url)
-            if args is None:
+            if not args:
                 logger.debug(logUrl)
             else:
-                logger.debug(f"{logUrl}?{urlencode(mask_args(args))}")
+                # 模板可能自带 ?access_token=...，分隔符按现状选择
+                sep = "&" if "?" in logUrl else "?"
+                logger.debug(f"{logUrl}{sep}{urlencode(mask_args(args))}")
 
         return realUrl
 
     def _http_post(self, url, args):
         realUrl = self._prepare(url, args)
 
-        return requests.post(
-            realUrl,
-            data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
-            headers=self._get_headers(realUrl),
-            proxies=self.proxies,
-            timeout=self.REQUEST_TIMEOUT,
-        ).json()
+        return self._parse_response(
+            requests.post(
+                realUrl,
+                data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
+                headers=self._get_headers(realUrl),
+                proxies=self.proxies,
+                timeout=self.REQUEST_TIMEOUT,
+            )
+        )
 
-    def _http_get(self, url):
-        realUrl = self._prepare(url)
+    def _http_get(self, url, args=None):
+        realUrl = self._prepare(url, args)
 
-        return requests.get(
-            realUrl,
-            headers=self._get_headers(realUrl),
-            proxies=self.proxies,
-            timeout=self.REQUEST_TIMEOUT,
-        ).json()
+        return self._parse_response(
+            requests.get(
+                realUrl,
+                # params= 由 requests 编码，并与模板已有的 ?access_token=... 合并
+                params=args,
+                headers=self._get_headers(realUrl),
+                proxies=self.proxies,
+                timeout=self.REQUEST_TIMEOUT,
+            )
+        )
 
-    def _http_delete(self, url):
-        realUrl = self._prepare(url)
+    def _http_delete(self, url, args=None):
+        realUrl = self._prepare(url, args)
 
-        return requests.delete(
-            realUrl,
-            headers=self._get_headers(realUrl),
-            proxies=self.proxies,
-            timeout=self.REQUEST_TIMEOUT,
-        ).json()
+        return self._parse_response(
+            requests.delete(
+                realUrl,
+                params=args,
+                headers=self._get_headers(realUrl),
+                proxies=self.proxies,
+                timeout=self.REQUEST_TIMEOUT,
+            )
+        )
 
     def _http_request_body(self, sender, url, args):
         """PUT / PATCH / DELETE_BODY 共用：args JSON 编码为请求体随请求发送。"""
         realUrl = self._prepare(url, args)
 
-        return sender(
-            realUrl,
-            data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
-            headers=self._get_headers(realUrl),
-            proxies=self.proxies,
-            timeout=self.REQUEST_TIMEOUT,
-        ).json()
+        return self._parse_response(
+            sender(
+                realUrl,
+                data=json.dumps(args, ensure_ascii=False).encode("utf-8"),
+                headers=self._get_headers(realUrl),
+                proxies=self.proxies,
+                timeout=self.REQUEST_TIMEOUT,
+            )
+        )
 
     def _http_put(self, url, args):
         return self._http_request_body(requests.put, url, args)
@@ -254,6 +266,32 @@ class AbstractApi:
         # PATCH 像 PUT 一样带 JSON 请求体（如飞书 docx 更新块）
         return self._http_request_body(requests.patch, url, args)
 
+    @staticmethod
+    def _normalize_files(files):
+        """把 files 中的文件对象读成 bytes（读后关闭句柄），返回可安全重发的副本。
+
+        其余形态（bytes / str / 元组）原样保留；裸文件对象用 requests 的
+        guess_filename 补文件名，multipart 各字段与不归一化时一致。
+        """
+
+        def read_and_close(payload):
+            if not hasattr(payload, "read"):
+                return payload
+            try:
+                return payload.read()
+            finally:
+                payload.close()
+
+        normalized = {}
+        for key, value in files.items():
+            if isinstance(value, (tuple, list)):
+                normalized[key] = (value[0], read_and_close(value[1]), *value[2:])
+            elif hasattr(value, "read"):
+                normalized[key] = (guess_filename(value) or key, read_and_close(value))
+            else:
+                normalized[key] = value
+        return normalized
+
     def _post_file(self, url, args):
         realUrl = self._append_token(url)
 
@@ -262,24 +300,53 @@ class AbstractApi:
         if files is None:
             raise ApiException(-1, "file is None")
 
-        # 企业微信的媒体上传要求 type 拼进查询串；不传 type 则纯 multipart 表单
-        # （飞书素材上传把 parent_type/parent_node 等作为表单字段放进 files）
-        if type is not None:
-            realUrl = self._append_args(realUrl, {"type": type})
+        # 文件对象读成 bytes 并写回 args：过期重试第二轮可原样重发
+        # （文件对象首轮后已在 EOF），顺带关闭调用方句柄
+        files = self._normalize_files(files)
+        args["files"] = files
 
         headers = self._get_headers(realUrl)
         # multipart 的 Content-Type（含 boundary）由 requests 自动生成，不能手动指定
         headers.pop("Content-Type", None)
 
-        return requests.post(
-            realUrl,
-            files=files,
-            proxies=self.proxies,
-            headers=headers,
-            timeout=self.FILE_TIMEOUT,
-        ).json()
+        return self._parse_response(
+            requests.post(
+                realUrl,
+                # 企微媒体上传的 type 走查询串；飞书素材上传无 type，
+                # 表单字段（parent_type 等）混排在 files 里
+                params={"type": type} if type is not None else None,
+                files=files,
+                proxies=self.proxies,
+                headers=headers,
+                timeout=self.FILE_TIMEOUT,
+            )
+        )
 
     # -- 响应处理 --
+    def _parse_response(self, resp):
+        """统一响应出口：响应体非 JSON、或 HTTP 非 2xx 且体不含错误码字段时抛 ApiException(-1)。
+
+        飞书业务错误（含 token 过期 99991661/99991663、频控 99991400）随
+        HTTP 400/403 + 结构化错误体返回，不能只看 HTTP 状态就短路：先解析
+        JSON 原样交给 _check_response 与过期重试逻辑。仅当响应体非 JSON
+        （网关错误页，裸 .json() 只抛无上下文的 JSONDecodeError），或 HTTP
+        非 2xx 且体不是 code/msg 形状时回落 -1（消息含屏蔽后的 URL、状态码
+        与响应体前 200 字符）；-1 沿用「本地/传输层错误」约定。状态检查用
+        resp.ok 而非 raise_for_status()，避免混入 HTTPError 异常类型。
+        """
+        try:
+            parsed = resp.json()
+        except ValueError as e:
+            # json 与 requests 两套 JSONDecodeError 都继承 ValueError
+            msg = f"响应非 JSON（HTTP {resp.status_code}, from {mask_url(resp.url)}）: {e}, 响应体前200字符: {brief_text(resp.text, 200)}"
+            raise ApiException(-1, msg)
+        if not resp.ok and (
+            not isinstance(parsed, dict) or self.RESPONSE_CODE_FIELD not in parsed
+        ):
+            msg = f"HTTP {resp.status_code} from {mask_url(resp.url)}, 响应体前200字符: {brief_text(resp.text, 200)}"
+            raise ApiException(-1, msg)
+        return parsed
+
     def _check_response(self, response):
         errCode = response.get(self.RESPONSE_CODE_FIELD)
         errMsg = response.get(self.RESPONSE_MSG_FIELD)

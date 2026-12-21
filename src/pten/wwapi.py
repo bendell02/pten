@@ -28,7 +28,9 @@ class AbstractApi(base_api.AbstractApi):
     TOKEN_EXPIRED_CODES = (40014, 42001, 42007, 42009)
 
     def _debug_url(self, url):
-        return url + "&debug=1"
+        # URL 可能不带查询串（如 gettoken），分隔符按现状选择，避免污染路径
+        sep = "&" if "?" in url else "?"
+        return url + sep + "debug=1"
 
 
 BOT_API_TYPE = {

@@ -143,10 +143,11 @@ def test_list_tables(mocker, fs_keys):
 
     assert_fs_response(response)
     assert response["data"]["items"][0]["table_id"] == "tblXXX"
-    # page_size 作为查询参数拼入 URL
+    # page_size 作为查询参数经 requests params= 传递（编码由 requests 负责）
     assert mock_get.call_args.args[0] == (
-        "https://open.feishu.cn/open-apis/bitable/v1/apps/appXXX/tables?page_size=10"
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/appXXX/tables"
     )
+    assert mock_get.call_args.kwargs["params"] == {"page_size": "10"}
     assert mock_get.call_args.kwargs["headers"]["Authorization"] == "Bearer t-fake"
 
 
@@ -188,8 +189,11 @@ def test_list_tables_fetch_all(mocker, fs_keys):
     assert response["data"]["total"] == 2
     assert mock_get.call_count == 2
     # page_size 缺省取 API 上限 100（最小化请求次数）；第二次请求带上第一页返回的 page_token
-    assert "page_size=100" in mock_get.call_args_list[0].args[0]
-    assert "page_token=tok2" in mock_get.call_args_list[1].args[0]
+    assert mock_get.call_args_list[0].kwargs["params"] == {"page_size": "100"}
+    assert mock_get.call_args_list[1].kwargs["params"] == {
+        "page_size": "100",
+        "page_token": "tok2",
+    }
 
 
 def test_list_tables_fetch_all_loop_guard_missing_token(mocker, fs_keys):
@@ -253,7 +257,7 @@ def test_list_tables_fetch_all_explicit_page_size(mocker, fs_keys):
     # fetch_all=True 时显式 page_size 优先，不被缺省 100 覆盖
     response = bitable.list_tables(app_token="appXXX", page_size=50)
 
-    assert "page_size=50" in mock_get.call_args.args[0]
+    assert mock_get.call_args.kwargs["params"] == {"page_size": "50"}
     assert_fs_response(response)
 
 
@@ -377,24 +381,32 @@ def test_delete_record_ignore_consistency(mocker, fs_keys):
         ignore_consistency_check=True,
     )
 
-    assert mock_delete.call_args.args[0].endswith(
-        "records/recXXX?ignore_consistency_check=true"
-    )
+    assert mock_delete.call_args.args[0].endswith("records/recXXX")
+    assert mock_delete.call_args.kwargs["params"] == {
+        "ignore_consistency_check": "true"
+    }
 
 
 def test_bitable_token_refresh_on_expired(mocker, fs_keys):
     # 多维表格端点同样走 token 过期刷新重试
+    # mock 形状与飞书真实响应一致：token 过期随 HTTP 400 + 结构化错误体返回
     responses = [
-        MagicMock(json=lambda: {"code": 99991663, "msg": "invalid access token"}),
         MagicMock(
+            ok=False,
+            status_code=400,
+            json=lambda: {"code": 99991663, "msg": "invalid access token"},
+        ),
+        MagicMock(
+            ok=True,
+            status_code=200,
             json=lambda: {
                 "code": 0,
                 "msg": "ok",
                 "tenant_access_token": "t-fresh",
                 "expire": 7200,
-            }
+            },
         ),
-        MagicMock(json=lambda: {"code": 0, "msg": "success"}),
+        MagicMock(ok=True, status_code=200, json=lambda: {"code": 0, "msg": "success"}),
     ]
     mock_post = mocker.patch("requests.post")
     mock_post.side_effect = responses
@@ -711,11 +723,11 @@ def test_list_fields(mocker, fs_keys):
 
     assert_fs_response(response)
     assert response["data"]["items"][0]["field_id"] == "fld1"
-    # app_token / table_id 走路径参数，page_size 作为查询参数拼入 URL
+    # app_token / table_id 走路径参数，page_size 作为查询参数经 params= 传递
     assert mock_get.call_args.args[0] == (
-        "https://open.feishu.cn/open-apis/bitable/v1/apps/appXXX/"
-        "tables/tblXXX/fields?page_size=10"
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/appXXX/tables/tblXXX/fields"
     )
+    assert mock_get.call_args.kwargs["params"] == {"page_size": "10"}
     assert mock_get.call_args.kwargs["headers"]["Authorization"] == "Bearer t-fake"
 
 
@@ -728,8 +740,11 @@ def test_list_fields_view_id(mocker, fs_keys):
 
     bitable.list_fields(app_token="appXXX", table_id="tblXXX", view_id="vewXXX")
 
-    # view_id 作为查询参数拼入 URL
-    assert "view_id=vewXXX" in mock_get.call_args.args[0]
+    # view_id 作为查询参数经 params= 传递（fetch_all 缺省 page_size=100）
+    assert mock_get.call_args.kwargs["params"] == {
+        "page_size": "100",
+        "view_id": "vewXXX",
+    }
 
 
 def test_list_fields_text_field_as_array(mocker, fs_keys):
@@ -742,8 +757,10 @@ def test_list_fields_text_field_as_array(mocker, fs_keys):
     bitable.list_fields(app_token="appXXX", table_id="tblXXX", text_field_as_array=True)
 
     # 布尔须小写 true，不能是 Python 的 True
-    assert "text_field_as_array=true" in mock_get.call_args.args[0]
-    assert "True" not in mock_get.call_args.args[0]
+    assert mock_get.call_args.kwargs["params"] == {
+        "page_size": "100",
+        "text_field_as_array": "true",
+    }
 
 
 def test_list_fields_fetch_all(mocker, fs_keys):
@@ -772,8 +789,11 @@ def test_list_fields_fetch_all(mocker, fs_keys):
     assert response["data"]["total"] == 2
     assert mock_get.call_count == 2
     # page_size 缺省取 API 上限 100（最小化请求次数）；第二次请求带上第一页返回的 page_token
-    assert "page_size=100" in mock_get.call_args_list[0].args[0]
-    assert "page_token=tok2" in mock_get.call_args_list[1].args[0]
+    assert mock_get.call_args_list[0].kwargs["params"] == {"page_size": "100"}
+    assert mock_get.call_args_list[1].kwargs["params"] == {
+        "page_size": "100",
+        "page_token": "tok2",
+    }
 
 
 def test_list_fields_single_page_returns_raw_response(mocker, fs_keys):
@@ -956,4 +976,7 @@ def test_validate_record_fields_paginated(mocker, fs_keys):
     assert not any("字段A" in i or "字段B" in i for i in issues)
     assert mock_get.call_count == 2
     # 第二次请求带上了第一页返回的 page_token
-    assert "page_token=tok2" in mock_get.call_args_list[1].args[0]
+    assert mock_get.call_args_list[1].kwargs["params"] == {
+        "page_size": "100",
+        "page_token": "tok2",
+    }

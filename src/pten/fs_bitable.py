@@ -359,7 +359,7 @@ class FsBitable:
         if ignore_consistency_check is not None:
             args["ignore_consistency_check"] = str(ignore_consistency_check).lower()
         args.update(kwargs)
-        # DELETE 分支用 _append_args 把 args 拼成查询串；无 body
+        # DELETE 的 args 由底座经 requests params= 编码为查询串；无 body
         return self.api.http_call([url, method], args)
 
     def update_record(

@@ -106,13 +106,13 @@ pten/
 
 `AbstractApi` 是企业微信、飞书两条线共用的 HTTP 管道，一个方法串起所有请求：`http_call(urlType, args)`。它负责：
 
-- **分发**：按端点的 method 字段路由到 `POST` / `GET` / `POST_FILE` / `DELETE` / `PUT` / `DELETE_BODY` / `PATCH` 七种执行路径——GET 和 DELETE 把 `args` 拼成 query string（`_append_args`），POST、PUT、PATCH 和 DELETE_BODY 把 `args` 作为 JSON 请求体（PATCH 用于飞书 docx「更新块」，DELETE_BODY 用于飞书 docx「删除块」这类带请求体的 DELETE），POST_FILE 走 multipart 上传（`_post_file` 会摘掉 `Content-Type`，让 requests 自动生成 boundary；查询串的 type 参数可选——企业微信媒体上传传 type，飞书素材上传走纯表单、字段混排在 `files` 里）
+- **分发**：按端点的 method 字段路由到 `POST` / `GET` / `POST_FILE` / `DELETE` / `PUT` / `DELETE_BODY` / `PATCH` 七种执行路径——GET 和 DELETE 把 `args` 经 requests 的 `params=` 作为查询参数传递（自动百分号编码），POST、PUT、PATCH 和 DELETE_BODY 把 `args` 作为 JSON 请求体（PATCH 用于飞书 docx「更新块」，DELETE_BODY 用于飞书 docx「删除块」这类带请求体的 DELETE），POST_FILE 走 multipart 上传（`_post_file` 会摘掉 `Content-Type`，让 requests 自动生成 boundary；查询串的 type 参数可选——企业微信媒体上传传 type，飞书素材上传走纯表单、字段混排在 `files` 里；文件对象由 `_normalize_files` 统一读成 bytes 并关闭句柄，token 过期重试可安全重发）。带请求体的端点若自带查询参数（fs_bitable / fs_doc 的 `user_id_type`、搜索翻页的 `page_token` 等），由高层经 `_append_args`（urlencode）拼进 URL
 - **URL 构造**：`_make_url` = `BASE_URL` + shortUrl
 - **token 惰性替换**：`_append_token` 按 `TOKEN_PLACEHOLDERS` 声明的顺序找第一个命中的占位符，调对应 getter 替换进 URL
-- **请求前准备**：`_prepare(url, args)` 把 token 替换与 DEBUG 模式的调试 URL 改写/日志收在一处，供 `_http_post` / `_http_get` / `_http_delete` / `_http_request_body` 共用（`_post_file` 的 `args` 里装的是文件对象，只走 `_append_token`，因此 DEBUG 模式下也不会被 `_debug_url` 追加 `&debug=1`）
+- **请求前准备**：`_prepare(url, args)` 把 token 替换与 DEBUG 模式的调试 URL 改写/日志收在一处，供 `_http_post` / `_http_get` / `_http_delete` / `_http_request_body` 共用（`_post_file` 的 `args` 里装的是文件对象，只走 `_append_token`，因此 DEBUG 模式下也不会被 `_debug_url` 追加 debug 参数）；调试日志的参数部分经 `mask_args` + `urlencode` 输出，与 requests 实际发出的一致
 - **厂商请求头钩子**：`_get_headers(url)` 默认返回空 dict，由厂商子类按需重写（飞书在这里注入 `Authorization: Bearer`）
 - **超时**：每个请求都带 `timeout`——普通请求取 `REQUEST_TIMEOUT`（缺省 `(15, 90)`，即连接 15s / 读取 90s），`POST_FILE` 上传素材取放宽的 `FILE_TIMEOUT`（缺省 `(15, 360)`）。两者都是类属性，子类或实例可覆写。requests 缺省 `timeout=None` 表示无限等待，网络黑洞（防火墙静默丢包、VPN/代理切换）时会把调用线程永久挂死：APScheduler 的 job 线程被逐个吃光后，定时提醒会静默停摆且进程不退出
-- **响应检查**：`_check_response` 读 `RESPONSE_CODE_FIELD` / `RESPONSE_MSG_FIELD`，非 0 抛 `ApiException(errCode, errMsg)`
+- **响应解析与检查**：`_parse_response` 是所有 `_http_*` 的统一出口——JSON 优先解析、原样放行给后续检查（飞书业务错误含 token 过期 99991661/99991663 随 HTTP 400/403 + 结构化错误体返回，不能只看 HTTP 状态短路）；响应体非 JSON、或 HTTP 非 2xx 且体不是 code/msg 形状时抛 `ApiException(-1)`，消息带屏蔽后的 URL、状态码与响应体片段；解析成功后 `_check_response` 读 `RESPONSE_CODE_FIELD` / `RESPONSE_MSG_FIELD`，非 0 抛 `ApiException(errCode, errMsg)`
 - **过期重试**：响应码落在 `TOKEN_EXPIRED_CODES` 里时，`_refresh_token` 调对应的 `refresh_*` 后重试，整个调用最多 3 轮
 
 模块级还有两个公共件：`ApiException`（唯一的异常类型）和 `make_token_key(prefix, *credentials)`（token 缓存键，见第 6 节）。
@@ -131,7 +131,7 @@ pten/
 | `TOKEN_PLACEHOLDERS` | `SUITE_ACCESS_TOKEN`、`PROVIDER_ACCESS_TOKEN`、`ACCESS_TOKEN`、`WEBHOOK_KEY` | webhook 基类仅 `WEBHOOK_KEY`；`FsCorpApi` 为空 |
 | `TOKEN_EXPIRED_CODES` | 40014, 42001, 42007, 42009 | `FsCorpApi`：99991661, 99991663；webhook 基类为空 |
 | `_get_headers` | 默认空 | JSON `Content-Type`（`FsCorpApi` 再加 Bearer） |
-| `_debug_url` | 追加 `&debug=1` | 默认无 |
+| `_debug_url` | 追加 `debug=1`（`?`/`&` 分隔符自适应） | 默认无 |
 
 三个值得注意的细节：
 
@@ -179,8 +179,8 @@ send_text("hello")
             # CORP_API_TYPE["MESSAGE_SEND"]
 
             ─── 1–7 构成一次尝试，整体包在最多 3 轮的重试循环里 ───
-            1. 分发：POST → _http_post（GET/DELETE 把参数拼进 URL；POST_FILE 走
-               multipart；DELETE_BODY 带 JSON 请求体）
+            1. 分发：POST → _http_post（GET/DELETE 把参数经 requests params= 传递；
+               POST_FILE 走 multipart；DELETE_BODY 带 JSON 请求体）
             2. _make_url：BASE_URL + shortUrl
             3. _prepare → _append_token：按 TOKEN_PLACEHOLDERS 找命中占位符，调 getter 替换进 URL
                  · 飞书 TOKEN_PLACEHOLDERS 为空 → 本步 no-op
@@ -189,9 +189,11 @@ send_text("hello")
                  · get_access_token() → Keys 缓存命中直接用；miss 则 refresh 发真请求换取
                  · （企业微信 token 已在 URL，本步返回空 dict）
             5. DEBUG_MODE：_prepare 内 logger.debug 打印替换前的模板 URL 与屏蔽后的请求体
-               （token/secret/webhook key 呈 <masked>；实际请求 URL 才走 _debug_url 加 &debug=1）
+               （token/secret/webhook key 呈 <masked>；实际请求 URL 才走 _debug_url 加 debug=1）
             6. requests.post(...)（proxies 支持 [proxies] 配置；timeout 取 REQUEST_TIMEOUT，
                POST_FILE 上传素材取放宽的 FILE_TIMEOUT）
+               响应经 _parse_response 统一解析：JSON 优先解析、原样放行给 7.（飞书错误常随
+               HTTP 400 + 结构化体），非 JSON 体或非 2xx 且体不含 code/msg 抛 ApiException(-1)
             7. 过期？code ∈ TOKEN_EXPIRED_CODES(99991661/99991663) → _refresh_token 后回到 1.
                  · 飞书重写 _refresh_token 为直接 refresh_access_token
                    （URL 里没有 token 占位符，底座按占位符定位的方式不适用）

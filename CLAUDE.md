@@ -60,10 +60,10 @@ pten-gui        # 等价：python -m pten.gui
 - **占位符两类分工**：token 类（`ACCESS_TOKEN`/`WEBHOOK_KEY` 等）由底座 `_append_token` 自动替换；路径/参数类（`RECEIVE_ID_TYPE`、`APP_TOKEN`/`TABLE_ID`/`RECORD_ID`、`DOCUMENT_ID`/`BLOCK_ID` 等）由高层方法在 `http_call` 前替换。
 - **`TOKEN_PLACEHOLDERS` 有序**：更长/更具体的必须排前（`SUITE_ACCESS_TOKEN` 在 `ACCESS_TOKEN` 之前），取第一个命中。
 - **飞书 token 走请求头不走 URL**：`FsCorpApi._get_headers` 注入 `Authorization: Bearer`（token 端点自身跳过，避免递归），过期码靠重写 `_refresh_token` 刷新重试。
-- **`http_call` 七种分发**：GET/DELETE 把参数拼进 URL；POST/PUT/PATCH/DELETE_BODY 带 JSON 请求体（PATCH/DELETE_BODY 服务于飞书 docx 更新/删除块）；POST_FILE 走 multipart。
+- **`http_call` 七种分发**：GET/DELETE 把参数经 requests `params=` 传递；POST/PUT/PATCH/DELETE_BODY 带 JSON 请求体（PATCH/DELETE_BODY 服务于飞书 docx 更新/删除块）；POST_FILE 走 multipart（文件对象统一读成 bytes，token 过期重试可安全重发）。带请求体端点自带的查询参数（`user_id_type` 等）由高层经 `_append_args` 拼进 URL。
 - **所有请求带超时**：`REQUEST_TIMEOUT`（缺省 `(15, 90)`）与 POST_FILE 专用的 `FILE_TIMEOUT`（缺省 `(15, 360)`）都是 `AbstractApi` 类属性，子类或实例可覆写；新增 `_http_*` 方法时必须透传，requests 缺省 `timeout=None` 会无限等待。
 - **`_prepare(url, args)` 统一请求前处理**：token 占位符替换 + DEBUG 模式的调试 URL 改写与日志，各 `_http_*` 共用；`_post_file` 的 `args` 里是文件对象，只走 `_append_token`。
-- **响应与重试**：成功码非 `0` 抛 `ApiException`；token 过期码自动刷新并重试，最多 3 轮。
+- **响应与重试**：所有响应经 `_parse_response` 统一解析——JSON 优先解析并原样交给 `_check_response` 与过期重试（飞书业务错误随 HTTP 400/403 + 结构化体返回，不能只看状态码短路）；非 JSON 体、或 HTTP 非 2xx 且体不含 code/msg 形状时抛 `ApiException(-1)`（消息带屏蔽 URL 与响应体片段）；成功码非 `0` 抛 `ApiException`；token 过期码自动刷新并重试，最多 3 轮。
 - **列表接口共享 `fs_api.fetch_all_pages` 自动翻页**（`fs_bitable` 的 list/search 与 `fs_doc` 的 list_blocks/list_folder_files），条目/下一页标记键名可配；默认 `fetch_all=True` 聚合返回，`False` 单页原样返回。
 
 ## 约定

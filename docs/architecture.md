@@ -116,7 +116,7 @@ pten/
 - **响应解析与检查**：`_parse_response` 是所有 `_http_*` 的统一出口——JSON 优先解析、原样放行给后续检查（飞书业务错误含 token 过期 99991661/99991663 随 HTTP 400/403 + 结构化错误体返回，不能只看 HTTP 状态短路）；响应体非 JSON、或 HTTP 非 2xx 且体不是 code/msg 形状时抛 `ApiException(-1)`，消息带屏蔽后的 URL、状态码与响应体片段；解析成功后 `_check_response` 读 `RESPONSE_CODE_FIELD` / `RESPONSE_MSG_FIELD`，非 0 抛 `ApiException(errCode, errMsg)`
 - **过期重试**：响应码落在 `TOKEN_EXPIRED_CODES` 里时，`_refresh_token` 调对应的 `refresh_*` 后重试，整个调用最多 3 轮
 
-模块级还有两个公共件：`ApiException`（唯一的异常类型）和 `make_token_key(prefix, *credentials)`（token 缓存键，见第 6 节）。
+模块级还有三个公共件：`ApiException`（远端业务 / 传输层错误）、其子类 `ValidationError`（本地参数/内容校验失败，errCode 固定 -2；**双重继承 `ValueError`**，旧代码 `except ValueError` 依然捕获，高层封装的本地校验自 v0.5.0 起统一抛它、不再返回错误 dict）和 `make_token_key(prefix, *credentials)`（token 缓存键，见第 6 节）。错误码约定：**负数为本地产生**（-1 传输/未知、-2 参数校验），**正数一律厂商原生码**。
 
 ### 4.3 厂商适配层 — `wwapi.py` / `fs_api.py`
 
@@ -138,7 +138,7 @@ pten/
 
 - **占位符顺序有意义**：`TOKEN_PLACEHOLDERS` 是有序元组，更长的占位符必须排在它包含的子串之前（`SUITE_ACCESS_TOKEN` 在 `ACCESS_TOKEN` 之前），`_append_token` / `_refresh_token` 取第一个命中项
 - **飞书 token 不走 URL 占位符**：`FsCorpApi` 从 `auth/v3/tenant_access_token/internal` 取 token 后经请求头携带，因此它重写 `_get_headers`（对 token 端点本身跳过鉴权头，避免递归）、并重写 `_refresh_token` 为「直接刷新」（底座按 URL 占位符定位刷新方法的方式对它不适用）
-- **端点字典按凭据分档**：`wwapi` 有四张字典对应四种凭据（webhook key / access_token / suite token / provider token），子类各自挑用
+- **端点字典按凭据分档**：`wwapi` 有四张字典对应四种凭据（webhook key / access_token / suite token / provider token），子类各自挑用；服务商子类（`ServiceCorpApi` / `ServiceProviderApi`）的 suite / corp / provider token 与自建应用一样走 Keys 双层缓存与 refresh_guard 并发守卫（键前缀 `ww_suite_` / `ww_suite_corp_` / `ww_provider_`，见第 6 节；corp token 刷新链路嵌套获取 suite token，锁方向恒为 corp→suite、不会死锁）
 
 ### 4.4 高层封装层
 
@@ -146,10 +146,10 @@ pten/
 
 | 模块 | 类 | 职责要点 |
 |---|---|---|
-| `fs_messager.py` | `FsMsgSender` / `FsBotMsgSender` / `FsAppMsgSender` | webhook 文本/卡片（滑动窗口限速每分钟 100 条且每秒 5 条——飞书官方配额，限速器按 webhook_key 挂在 `Keys` 上共享）；自建应用按 `receive_id` + `receive_id_type`（open_id/user_id/union_id/email/chat_id）发 `im/v1/messages`，`content` 按 im API 序列化为 JSON；省略 `receive_id` 时回退 `[fs]` 配置的默认收件人 |
+| `fs_messager.py` | `FsMsgSender` / `FsBotMsgSender` / `FsAppMsgSender` | webhook 文本/卡片（滑动窗口限速每分钟 100 条且每秒 5 条——飞书官方配额，限速器按 webhook_key 挂在 `Keys` 上共享）；自建应用按 `receive_id` + `receive_id_type`（open_id/user_id/union_id/email/chat_id）发 `im/v1/messages`，`content` 按 im API 序列化为 JSON；省略 `receive_id` 时回退 `[fs]` 配置的默认收件人；本地校验失败抛 `ValidationError`（不发请求，不再返回 `{"code": -1}` dict） |
 | `fs_bitable.py` | `FsBitable` / `FsFieldType` | 多维表格应用/数据表/记录的增删改查、列出字段（`list_fields`）、按条件查询记录（`search_records`，`filter`/`sort` 等走请求体、`user_id_type` 与分页参数走 URL）；`list_tables` / `list_fields` / `search_records` 三个列表接口共享 `fs_api.fetch_all_pages` 翻页聚合（与 `fs_doc.list_blocks` 共用；默认 `fetch_all=True` 聚合并返回响应 dict——data.items 为全量、缺省 `page_size` 取端点上限，`fetch_all=False` 单页返回原始响应）；`FsFieldType` 是字段类型枚举（`IntEnum`，与裸数字等价）；路径占位符由 `sub_url` 替换；`validate_record_fields` 拉取（聚合版 `list_fields`）字段清单后本地预检未知字段、只读/系统字段及标量字段取值形状（数字/日期/复选框，日期须传毫秒时间戳而非字符串） |
-| `fs_doc.py` | `FsDoc` | 飞书文档（docx）：创建/获取文档、纯文本内容（`get_raw_content`，段落以 `\n` 分隔）、全部块（`list_blocks`，共享 `fs_api.fetch_all_pages` 聚合，根 page 块的 children 即顶层块顺序）；`append_text` 把一段纯文本作为一个文本块插到文档顶层末尾（多行 `\n` 为软换行）；`append_markdown` 走 convert 全局端点转块 + 「创建嵌套块」对根块两步插入（剥离 Table 块只读字段 merge_info、超 1000 块按顶层子树分批——单棵子树自身超限、如超大表格时抛 `ValueError`；图片块插入后自动回填素材——下载/读取 → drive `upload_all` 上传 → PATCH `replace_image`，单张失败仅告警），`append_markdown_from_file` 读文件后走同一流程；`delete_last_blocks(count=1)` 删除末尾 count 个顶层块（任意类型、连带子树，按 children 区间 `[len-count, len)` 左闭右开一次删除，走 `DELETE_BODY` 分发，不足 count 时全删），无顶层块时不发请求返回 None；`list_folder_files(folder_token=None)` 获取云空间文件夹的文件清单（仅当前层级、不递归；条目在 `data.files`、下一页标记 `next_page_token`，故 `fetch_all_pages` 的条目/标记键名可配；缺省 folder_token 为根目录，服务端不支持分页 → 不拼分页参数一次返回全部；`order_by`/`direction`/`user_id_type` 走查询串，`page_size` 上限 200）；`transfer_owner(token, member_id, …)` 转移云文档所有者（调用身份须为该云文档的所有者；`member_type` 缺省 openid，`doc_type` 缺省 docx、可覆盖 sheet/bitable/folder 等与 token 匹配的类型，`type` 与可选 `remove_old_owner`/`stay_put`/`old_owner_perm` 走查询串）。文档根块的 block_id 即 document_id，路径占位符 `DOCUMENT_ID`/`BLOCK_ID` 由 `sub_url` 替换 |
-| `wwmessager.py` | `MsgSender` / `BotMsgSender` / `AppMsgSender` | 机器人 webhook 发送（滑动窗口限速每分钟 20 条，限速器按 webhook_key 挂在 `Keys` 上共享，放行时间戳记在请求实际发出时刻）；应用消息按有无 `chatid` 走 `appchat/send`（群）或 `message/send`（`touser`/`toparty`/`totag` 缺省 `@all`）；媒体上传经 `_get_media_id` |
+| `fs_doc.py` | `FsDoc` | 飞书文档（docx）：创建/获取文档、纯文本内容（`get_raw_content`，段落以 `\n` 分隔）、全部块（`list_blocks`，共享 `fs_api.fetch_all_pages` 聚合，根 page 块的 children 即顶层块顺序）；`append_text` 把一段纯文本作为一个文本块插到文档顶层末尾（多行 `\n` 为软换行）；`append_markdown` 走 convert 全局端点转块 + 「创建嵌套块」对根块两步插入（剥离 Table 块只读字段 merge_info、超 1000 块按顶层子树分批——单棵子树自身超限、如超大表格时抛 `ValidationError`；图片块插入后自动回填素材——下载/读取 → drive `upload_all` 上传 → PATCH `replace_image`，单张失败仅告警），`append_markdown_from_file` 读文件后走同一流程；`delete_last_blocks(count=1)` 删除末尾 count 个顶层块（任意类型、连带子树，按 children 区间 `[len-count, len)` 左闭右开一次删除，走 `DELETE_BODY` 分发，不足 count 时全删），无顶层块时不发请求返回 None；`list_folder_files(folder_token=None)` 获取云空间文件夹的文件清单（仅当前层级、不递归；条目在 `data.files`、下一页标记 `next_page_token`，故 `fetch_all_pages` 的条目/标记键名可配；缺省 folder_token 为根目录，服务端不支持分页 → 不拼分页参数一次返回全部；`order_by`/`direction`/`user_id_type` 走查询串，`page_size` 上限 200）；`transfer_owner(token, member_id, …)` 转移云文档所有者（调用身份须为该云文档的所有者；`member_type` 缺省 openid，`doc_type` 缺省 docx、可覆盖 sheet/bitable/folder 等与 token 匹配的类型，`type` 与可选 `remove_old_owner`/`stay_put`/`old_owner_perm` 走查询串）。文档根块的 block_id 即 document_id，路径占位符 `DOCUMENT_ID`/`BLOCK_ID` 由 `sub_url` 替换 |
+| `wwmessager.py` | `MsgSender` / `BotMsgSender` / `AppMsgSender` | 机器人 webhook 发送（滑动窗口限速每分钟 20 条，限速器按 webhook_key 挂在 `Keys` 上共享，放行时间戳记在请求实际发出时刻）；应用消息按有无 `chatid` 走 `appchat/send`（群）或 `message/send`（`touser`/`toparty`/`totag` 缺省 `@all`）；媒体上传经 `_get_media_id`；本地校验失败抛 `ValidationError`（不再返回自造 `errcode 404` dict） |
 | `wwcontact.py` | `Contact` | 通讯录（用户/部门/标签），用 `[ww] contact_sync_secret` 而非 `app_secret` 建 `CorpApi` |
 | `wwdoc.py` | `Doc` | 智能文档 / 表格 / 收集表端点 |
 
@@ -208,7 +208,7 @@ send_text("hello")
 
 token（以及 jsapi ticket）的存取只发生在 `Keys` 里，API 子类通过 getter/refresh 三段式配合：
 
-- **键**：`make_token_key(prefix, *credentials)` = `ww_` / `fs_` 前缀 + `sha1(凭证依次拼接)`。企业微信凭证是 `corpid + corpsecret`，飞书是 `app_id + app_secret`——键稳定，且明文凭证不会出现在缓存文件里
+- **键**：`make_token_key(prefix, *credentials)` = 前缀 + `sha1(凭证依次拼接)`，前缀区分凭证类型：`ww_`（自建应用）、`ww_suite_` / `ww_suite_corp_`（第三方服务商 suite / corp token）、`ww_provider_`（服务商自身）、`fs_`（飞书）。企业微信凭证是 `corpid + corpsecret`，飞书是 `app_id + app_secret`——键稳定，且明文凭证不会出现在缓存文件里（服务商的 suite_ticket 由企微定期推送更新，不参与键，避免每次推送作废缓存）
 - **双层缓存**：内存字典（同一个 `Keys` 实例生命周期内）+ `pten_token.json`（跨进程持久化）。两份都落在最终解析出的配置文件同目录，`~/.pten/pten_keys.ini` 的全局配置不会把 token 散落到各个运行目录
 - **过期**：7200 秒（飞书用 token 响应里的 `expire` 字段，缺省同为 7200）；内存与文件缓存带时间戳，`get_access_token` 先验过期再返回
 - **三段式**：`get_*`（查缓存）→ miss 时 `refresh_*`（真发请求）→ `Keys.save_*`（写回双层缓存）。底座的过期重试调的就是 `refresh_*`

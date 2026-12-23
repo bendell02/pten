@@ -1,6 +1,10 @@
+import json
 import logging
 from pathlib import Path
 
+import pytest
+
+from pten.base_api import ValidationError
 from pten.keys import Keys
 from pten.wwmessager import AppMsgSender, BotMsgSender
 
@@ -308,3 +312,53 @@ def test_bot_rate_limiter_shared_via_keys():
     bot3 = BotMsgSender(keys=keys, webhook_key="another-webhook-key")
     assert bot1.rate_limiter is bot2.rate_limiter
     assert bot1.rate_limiter is not bot3.rate_limiter
+
+
+def test_send_text_empty_content_raises(mocker):
+    # 校验失败不再返回自造 errcode 404 dict：抛 ValidationError 且不发请求
+    mock_post = mocker.patch("requests.post")
+
+    bot = BotMsgSender("pten_keys_example.ini")
+    with pytest.raises(ValidationError) as exc:
+        bot.send_text("")
+
+    assert exc.value.errMsg == bot.errmsgs["text_error"]
+    assert mock_post.call_count == 0
+
+
+def test_send_default_data_not_shared(mocker):
+    # 回归：_send 的 data 默认值曾是共享可变 dict，省略调用会跨调用残留键
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+    bot = BotMsgSender("pten_keys_example.ini")
+    bot._send(msg_type="text")
+    first_body = json.loads(mock_post.call_args.kwargs["data"])
+    bot._send(msg_type="image")
+    second_body = json.loads(mock_post.call_args.kwargs["data"])
+
+    assert first_body == {"msgtype": "text"}
+    assert second_body == {"msgtype": "image"}
+
+
+def test_send_text_mentioned_lists_default_to_empty(mocker):
+    # mentioned_list 默认值改 None 后消息体里仍是 []，线上格式不变
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+    bot = BotMsgSender("pten_keys_example.ini")
+    bot.send_text("hello")
+
+    body = json.loads(mock_post.call_args.kwargs["data"])
+    assert body["text"]["mentioned_list"] == []
+    assert body["text"]["mentioned_mobile_list"] == []
+
+
+def test_create_chat_requires_two_users(mocker):
+    # userlist 默认 None 归一为 []：人数不足抛 ValidationError 且不发请求
+    mock_post = mocker.patch("requests.post")
+
+    app = AppMsgSender("pten_keys_example.ini")
+    with pytest.raises(ValidationError):
+        app.create_chat(name="n", owner="o")
+    assert mock_post.call_count == 0

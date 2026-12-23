@@ -1,3 +1,8 @@
+import json
+
+import pytest
+
+from pten.base_api import ValidationError
 from pten.wwdoc import Doc
 
 from .conftest import assert_ww_response
@@ -202,3 +207,34 @@ def test_wedoc(mocker):
     form_id = "your_form_id"
     response = wwdoc.get_form_info(form_id)
     assert_ww_response(response)
+
+
+def test_solve_docid_formid_validation():
+    # 双传 / 均空是本地校验失败：抛 ValidationError（纯本地逻辑，不发请求）
+    wwdoc = Doc("pten_keys_example.ini")
+
+    with pytest.raises(ValidationError, match="at the same time"):
+        wwdoc.solve_docid_formid("d", "f")
+    with pytest.raises(ValidationError, match="must be provided"):
+        wwdoc.solve_docid_formid(None, None)
+    assert wwdoc.solve_docid_formid("d", None) == {"docid": "d"}
+    assert wwdoc.solve_docid_formid(None, "f") == {"formid": "f"}
+
+
+def test_rename_doc_body_contains_docid(mocker):
+    # 回归：rename_doc 曾整体覆盖 solve_docid_formid 的结果，请求体丢失 docid
+    mock_get = mocker.patch("requests.get")
+    mock_get.return_value.json.return_value = {
+        "errcode": 0,
+        "errmsg": "ok",
+        "access_token": "fake_token",
+    }
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+    wwdoc = Doc("pten_keys_example.ini")
+    response = wwdoc.rename_doc("new_name", docid="d1")
+    assert_ww_response(response)
+
+    body = json.loads(mock_post.call_args.kwargs["data"])
+    assert body == {"docid": "d1", "new_name": "new_name"}

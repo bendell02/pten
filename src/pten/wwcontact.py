@@ -6,6 +6,7 @@ This module implements the Contact class.
 
 """
 
+from .base_api import ValidationError
 from .keys import Keys
 from .wwapi import CORP_API_TYPE, CorpApi
 
@@ -181,6 +182,8 @@ class Contact:
         调用的应用必须是指定标签的创建者；成员属于应用的可见范围。
         注意，每个标签下部门数和人员数总和不能超过3万个。
         """
+        userlist = userlist or []
+        partylist = partylist or []
         data = {"tagid": tagid}
         if userlist:
             data["userlist"] = userlist
@@ -188,9 +191,10 @@ class Contact:
             data["partylist"] = partylist
 
         if not userlist and not partylist:
-            raise ValueError("userlist or partylist is required")
+            raise ValidationError("userlist or partylist is required")
         if (len(userlist) > 1000) or (len(partylist) > 100):
-            raise ValueError("(len(userlist) > 1000) or (len(partylist) > 100)")
+            msg = f"userlist 超过 1000 或 partylist 超过 100，当前 {len(userlist)}/{len(partylist)}"
+            raise ValidationError(msg)
 
         return self.api.http_call(CORP_API_TYPE["TAG_ADD_USER"], data)
 
@@ -198,6 +202,8 @@ class Contact:
         """
         调用的应用必须是指定标签的创建者；成员属于应用的可见范围。
         """
+        userlist = userlist or []
+        partylist = partylist or []
         data = {"tagid": tagid}
         if userlist:
             data["userlist"] = userlist
@@ -205,9 +211,10 @@ class Contact:
             data["partylist"] = partylist
 
         if not userlist and not partylist:
-            raise ValueError("userlist or partylist is required")
+            raise ValidationError("userlist or partylist is required")
         if (len(userlist) > 1000) or (len(partylist) > 100):
-            raise ValueError("(len(userlist) > 1000) or (len(partylist) > 100)")
+            msg = f"userlist 超过 1000 或 partylist 超过 100，当前 {len(userlist)}/{len(partylist)}"
+            raise ValidationError(msg)
 
         return self.api.http_call(CORP_API_TYPE["TAG_DELETE_USER"], data)
 

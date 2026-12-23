@@ -106,7 +106,7 @@ app.send_card(
 
 `template` 控制卡片头部的配色，可选 `blue`（默认）/ `red` / `orange` / `yellow` / `green` / `indigo` / `grey` 等。更复杂的卡片结构可以参考[飞书卡片 JSON 结构文档](https://open.feishu.cn/document/feishu-cards/card-json-v2-structure)。
 
-两个小限制：文本消息最长 150 字符；卡片要求标题和正文都非空，否则不会发起请求，直接返回本地错误 dict。
+两个小限制：文本消息最长 150 字符；卡片要求标题和正文都非空，否则不会发起请求，直接抛 `ValidationError`（`pten.base_api` 中定义，同时是 `ApiException` 和 `ValueError` 的子类，两种 except 都能捕获）。
 
 ## 6. token 管理：你不用管的那部分
 

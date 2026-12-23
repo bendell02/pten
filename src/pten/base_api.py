@@ -34,6 +34,20 @@ class ApiException(Exception):
         self.errMsg = errMsg
 
 
+# 本地错误码约定：负数为本地产生（-1 传输/未知、-2 参数校验），正数为厂商原生码
+LOCAL_VALIDATION_ERROR = -2
+
+
+class ValidationError(ApiException, ValueError):
+    """本地参数/内容校验失败时抛出（不发 HTTP 请求），errCode 固定 -2。
+
+    双重继承：``except ApiException`` 与 ``except ValueError`` 都能捕获。
+    """
+
+    def __init__(self, errMsg):
+        super().__init__(LOCAL_VALIDATION_ERROR, errMsg)
+
+
 def make_token_key(prefix: str, *credentials: str) -> str:
     """构造 token 缓存键：``prefix + sha1(凭证依次拼接)``。
 

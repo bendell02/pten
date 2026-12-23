@@ -7,9 +7,10 @@ This module implements the Messager class for Feishu.
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import NoReturn, Optional
 
 from . import logger
+from .base_api import ValidationError
 from .fs_api import BOT_API_TYPE, CORP_API_TYPE, FsBotApi, FsCorpApi
 from .keys import Keys
 from .utils import brief_for_log
@@ -38,6 +39,12 @@ class FsMsgSender:
             "receive_id_error": "消息接收者(receive_id)不能为空",
         }
 
+    def _validation_error(self, msg_key) -> NoReturn:
+        """校验失败统一出口：按 errmsgs 取文案，记日志并抛 ValidationError。"""
+        msg = self.errmsgs[msg_key]
+        logger.error(msg)
+        raise ValidationError(msg)
+
     def _get_media_id(self, media_type: str, p_media: Path):
         """
         获取media id，微信要求文件先上传到其后端服务器，再获取相应media id
@@ -50,7 +57,7 @@ class FsMsgSender:
     def _send(
         self,
         msg_type: str = "",
-        data: dict = {},
+        data: Optional[dict] = None,
         media_path: Optional[str] = "",
         **kwargs,
     ):
@@ -165,15 +172,15 @@ class FsBotMsgSender(FsMsgSender):
     def _send(
         self,
         msg_type: str = "",
-        data: dict = {},
+        data: Optional[dict] = None,
         **kwargs,
     ):
         """
         :param msg_type:
         :param data:
-        :param media_path:
         :return:
         """
+        data = data or {}
         data["msg_type"] = msg_type
 
         # 限速等待：100 条/分钟且 5 条/秒的双窗口无余量时阻塞到有额度为止
@@ -189,8 +196,7 @@ class FsBotMsgSender(FsMsgSender):
         :return: 消息发送结果
         """
         if not content:
-            logger.error(self.errmsgs["text_error"])
-            return {"code": -1, "msg": self.errmsgs["text_error"]}
+            self._validation_error("text_error")
         data = {
             "content": {
                 "text": content,
@@ -208,8 +214,7 @@ class FsBotMsgSender(FsMsgSender):
         卡片结构参考 https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/feishu-cards/card-json-structure/credat-card
         """
         if not (title and content):
-            logger.error(self.errmsgs["card_error"])
-            return {"code": -1, "msg": self.errmsgs["card_error"]}
+            self._validation_error("card_error")
         card = self._build_simple_card(title, content, template)
         return self._send(msg_type="interactive", data={"card": card})
 
@@ -244,8 +249,7 @@ class FsAppMsgSender(FsMsgSender):
                 receive_id_type = self.default_receive_id_type
 
         if not receive_id:
-            logger.error(self.errmsgs["receive_id_error"])
-            return {"code": -1, "msg": self.errmsgs["receive_id_error"]}
+            self._validation_error("receive_id_error")
 
         if not receive_id_type:
             receive_id_type = "open_id"
@@ -271,8 +275,7 @@ class FsAppMsgSender(FsMsgSender):
         :return: 消息发送结果
         """
         if not content:
-            logger.error(self.errmsgs["text_error"])
-            return {"code": -1, "msg": self.errmsgs["text_error"]}
+            self._validation_error("text_error")
         return self._send(
             msg_type="text",
             content={"text": content},
@@ -299,8 +302,7 @@ class FsAppMsgSender(FsMsgSender):
         卡片结构参考 https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/feishu-cards/card-json-structure/credat-card
         """
         if not (title and content):
-            logger.error(self.errmsgs["card_error"])
-            return {"code": -1, "msg": self.errmsgs["card_error"]}
+            self._validation_error("card_error")
         card = self._build_simple_card(title, content, template)
         return self._send(
             msg_type="interactive",

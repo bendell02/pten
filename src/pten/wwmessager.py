@@ -11,9 +11,10 @@ Many codes are from “corpwechatbot"
 import base64
 from hashlib import md5
 from pathlib import Path
-from typing import Optional
+from typing import NoReturn, Optional
 
 from . import logger
+from .base_api import ValidationError
 from .keys import Keys
 from .utils import brief_for_log
 from .wwapi import BOT_API_TYPE, CORP_API_TYPE, BotApi, CorpApi
@@ -106,6 +107,12 @@ class MsgSender:
             "create_chat_error": "群聊创建失败，人数不能低于2",
         }
 
+    def _validation_error(self, msg_key) -> NoReturn:
+        """校验失败统一出口：按 errmsgs 取文案，记日志并抛 ValidationError。"""
+        msg = self.errmsgs[msg_key]
+        logger.error(msg)
+        raise ValidationError(msg)
+
     def _get_media_id(self, media_type: str, p_media: Path):
         """
         获取media id，微信要求文件先上传到其后端服务器，再获取相应media id
@@ -118,7 +125,7 @@ class MsgSender:
     def _send(
         self,
         msg_type: str = "",
-        data: dict = {},
+        data: Optional[dict] = None,
         media_path: Optional[str] = "",
         **kwargs,
     ):
@@ -219,7 +226,7 @@ class BotMsgSender(MsgSender):
 
     def _get_media_id(self, media_type: str, p_media: Path):
         if media_type not in ["voice", "file"]:
-            raise ValueError("bot media_type can only be voice or file")
+            raise ValidationError("bot media_type can only be voice or file")
 
         data = {"file": p_media.open("rb")}
         response = self.api.http_call(
@@ -232,7 +239,7 @@ class BotMsgSender(MsgSender):
     def _send(
         self,
         msg_type: str = "",
-        data: dict = {},
+        data: Optional[dict] = None,
         media_path: Optional[str] = "",
         **kwargs,
     ):
@@ -242,6 +249,7 @@ class BotMsgSender(MsgSender):
         :param media_path:
         :return:
         """
+        data = data or {}
         data["msgtype"] = msg_type
 
         # 限速等待：每分钟 20 条的窗口无余量时阻塞到有额度为止
@@ -250,7 +258,7 @@ class BotMsgSender(MsgSender):
         logger.info(f"发送机器人消息: {brief_for_log(data)}")
         return self.api.http_call(BOT_API_TYPE["WEBHOOK_SEND"], data)
 
-    def send_text(self, content, mentioned_list=[], mentioned_mobile_list=[]):
+    def send_text(self, content, mentioned_list=None, mentioned_mobile_list=None):
         """
         发送文本消息，
         :param content: 文本内容，最长不能超过2048字节，utf-8编码
@@ -259,8 +267,9 @@ class BotMsgSender(MsgSender):
         :return: 消息发送结果
         """
         if not content:
-            logger.error(self.errmsgs["text_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["text_error"]}
+            self._validation_error("text_error")
+        mentioned_list = mentioned_list or []
+        mentioned_mobile_list = mentioned_mobile_list or []
         data = {
             "text": {
                 "content": content,
@@ -277,8 +286,7 @@ class BotMsgSender(MsgSender):
         :return: 消息发送结果
         """
         if not content:
-            logger.error(self.errmsgs["markdown_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["markdown_error"]}
+            self._validation_error("markdown_error")
         if content.endswith(".md"):
             try:
                 content = Path(content).read_text()
@@ -296,8 +304,7 @@ class BotMsgSender(MsgSender):
         :return: result
         """
         if not is_image(image_path):
-            logger.error(self.errmsgs["image_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["image_error"]}
+            self._validation_error("image_error")
 
         img_content = Path(image_path).open("rb").read()
         img_base64 = base64.b64encode(img_content).decode()
@@ -317,8 +324,7 @@ class BotMsgSender(MsgSender):
         :return:
         """
         if not is_voice(voice_path):
-            logger.error(self.errmsgs["voice_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["voice_error"]}
+            self._validation_error("voice_error")
 
         media_res = self._get_media_id(media_type="voice", p_media=Path(voice_path))
         data = {
@@ -339,8 +345,7 @@ class BotMsgSender(MsgSender):
         :return:
         """
         if not (title and url):
-            logger.error(self.errmsgs["news_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["news_error"]}
+            self._validation_error("news_error")
         data = {
             "news": {
                 "articles": [
@@ -357,8 +362,7 @@ class BotMsgSender(MsgSender):
         :return:
         """
         if not is_file(file_path):
-            logger.error(self.errmsgs["file_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["file_error"]}
+            self._validation_error("file_error")
 
         media_res = self._get_media_id(media_type="file", p_media=Path(file_path))
         data = {
@@ -390,14 +394,14 @@ class AppMsgSender(MsgSender):
         self.api = CorpApi(keys_filepath, keys=self.keys)
         self.agentid = self.keys.get_app_agentid()
 
-    def __list2str(self, datas=[]):
+    def __list2str(self, datas=None):
         """
         将传入的list数据转换成 | 划分的字符串
         e.g. ['user1', 'user2'] -> 'user1|user2'
         :param datas:
         :return:
         """
-        return "".join([item + "|" for item in datas])[:-1]
+        return "|".join(datas or [])
 
     def _get_media_id(self, media_type: str, p_media: Path):
         data = {"file": p_media.open("rb")}
@@ -411,7 +415,7 @@ class AppMsgSender(MsgSender):
     def _send(
         self,
         msg_type: str = "",
-        data: dict = {},
+        data: Optional[dict] = None,
         media_path: Optional[str] = "",
         **kwargs,
     ):
@@ -423,6 +427,7 @@ class AppMsgSender(MsgSender):
         :param kwargs:
         :return:
         """
+        data = data or {}
         if not (kwargs.get("touser") or kwargs.get("toparty") or kwargs.get("totag")):
             # 三者均为空，默认发送全体成员
             kwargs["touser"] = ["@all"]
@@ -474,8 +479,7 @@ class AppMsgSender(MsgSender):
         :return: send result
         """
         if not content:
-            logger.error(self.errmsgs["text_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["text_error"]}
+            self._validation_error("text_error")
         data = {
             "text": {"content": content},
         }
@@ -488,8 +492,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not content:
-            logger.error(self.errmsgs["markdown_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["markdown_error"]}
+            self._validation_error("markdown_error")
         if content.endswith(".md"):
             try:
                 content = Path(content).read_text()
@@ -511,8 +514,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not is_image(image_path):
-            logger.error(self.errmsgs["image_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["image_error"]}
+            self._validation_error("image_error")
         return self._send(msg_type="image", media_path=image_path, **kwargs)
 
     def send_voice(self, voice_path: str, **kwargs):
@@ -522,8 +524,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not is_voice(voice_path):
-            logger.error(self.errmsgs["voice_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["voice_error"]}
+            self._validation_error("voice_error")
         return self._send(msg_type="voice", media_path=voice_path, **kwargs)
 
     def send_video(self, video_path: str, **kwargs):
@@ -533,8 +534,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not is_video(video_path):
-            logger.error(self.errmsgs["video_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["video_error"]}
+            self._validation_error("video_error")
         return self._send(msg_type="video", media_path=video_path, **kwargs)
 
     def send_news(
@@ -549,8 +549,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not (title and url):
-            logger.error(self.errmsgs["news_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["news_error"]}
+            self._validation_error("news_error")
         data = {
             "news": {
                 "articles": [
@@ -567,8 +566,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not is_file(file_path):
-            logger.error(self.errmsgs["file_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["file_error"]}
+            self._validation_error("file_error")
         return self._send(msg_type="file", media_path=file_path, **kwargs)
 
     def send_mpnews(
@@ -593,8 +591,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not (title and image_path and content):
-            logger.error(self.errmsgs["mpnews_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["mpnews_error"]}
+            self._validation_error("mpnews_error")
         data = {
             "mpnews": {
                 "articles": [
@@ -620,8 +617,7 @@ class AppMsgSender(MsgSender):
         :return:
         """
         if not (title and description and url):
-            logger.error(self.errmsgs["card_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["card_error"]}
+            self._validation_error("card_error")
         btntxt = kwargs.get("btntxt", None)
         data = {
             "textcard": {
@@ -645,7 +641,7 @@ class AppMsgSender(MsgSender):
         self,
         name: Optional[str] = "",
         owner: Optional[str] = "",
-        userlist: list = [],
+        userlist: Optional[list] = None,
         chatid: Optional[str] = "",
         show_chat: Optional[bool] = False,
     ):
@@ -658,9 +654,9 @@ class AppMsgSender(MsgSender):
         :param show_chat: 群聊创建成功后是否发送一条消息让群聊在列表中显示出来（默认发送）
         :return:
         """
+        userlist = userlist or []
         if len(userlist) < 2:
-            logger.error(self.errmsgs["create_chat_error"])
-            return {"errcode": 404, "errmsg": self.errmsgs["create_chat_error"]}
+            self._validation_error("create_chat_error")
 
         data = {
             "name": name,

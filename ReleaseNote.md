@@ -2,6 +2,9 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.5.0 - 20261224
+1. fix: 统一 sender API 的错误语义。本地校验失败统一抛 `ValidationError`
+
 ## v0.4.30 - 20261223
 1. fix: 给 token 刷新添加并发保护
 2. fix(base_api): 修复http_call的错误编码和空文件隐患

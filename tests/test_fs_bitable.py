@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from pten.base_api import ValidationError
 from pten.fs_bitable import FsBitable, FsFieldType
 
 from .conftest import assert_fs_response, create_fs_mock_response
@@ -835,8 +836,8 @@ def test_validate_record_fields_unknown(mocker, fs_keys):
     assert any("不存在的字段" in i for i in issues)
     assert not any("姓名" in i for i in issues)
 
-    # raise_on_error=True（默认）：校验不过抛 ValueError，信息含未知字段提示
-    with pytest.raises(ValueError, match="不存在"):
+    # raise_on_error=True（默认）：校验不过抛 ValidationError，信息含未知字段提示
+    with pytest.raises(ValidationError, match="不存在"):
         bitable.validate_record_fields(
             app_token="appXXX", table_id="tblXXX", fields={"不存在": "x"}
         )
@@ -892,8 +893,8 @@ def test_validate_record_fields_value_type(mocker, fs_keys):
     )
     assert any("数量" in i for i in issues)
 
-    # raise_on_error=True（默认）时取值形状不符同样抛 ValueError
-    with pytest.raises(ValueError, match="时间戳"):
+    # raise_on_error=True（默认）时取值形状不符同样抛 ValidationError
+    with pytest.raises(ValidationError, match="时间戳"):
         bitable.validate_record_fields(
             app_token="appXXX", table_id="tblXXX", fields={"日期": "2026-09-17"}
         )

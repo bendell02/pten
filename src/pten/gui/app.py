@@ -12,7 +12,7 @@ import os
 
 from nicegui import run, ui
 
-from ..base_api import ApiException
+from ..base_api import ApiException, ValidationError
 from ..fs_messager import FsBotMsgSender
 from ..keys import Keys
 from ..wwmessager import BotMsgSender
@@ -21,7 +21,7 @@ from . import mask_webhook_key
 # GUI 缺省监听端口：电话键盘上 pten 的按键序列（p=7, t=8, e=3, n=6），避开常见开发端口
 DEFAULT_GUI_PORT = 7836
 
-# sender 缓存：机器人的限速队列按实例计数，同一 webhook key 复用同一实例
+# sender 缓存：同一 webhook key 复用同一实例，避免重复读配置与初始化
 _senders = {}
 
 
@@ -84,6 +84,9 @@ def bot_page(title, section, sender_cls):
             try:
                 # 发送是阻塞 HTTP 调用（限速时最长睡 ~60s），放线程池避免卡住事件循环
                 await run.io_bound(get_sender(sender_cls, key).send_text, content)
+            except ValidationError as exc:
+                info = f"参数校验失败: {exc.errMsg}"
+                ui.notify(info, type="warning")
             except ApiException as exc:
                 info = f"厂商返回错误: errcode {exc.errCode}, {exc.errMsg}"
                 ui.notify(info, type="warning")

@@ -1,6 +1,9 @@
 import json
 import logging
 
+import pytest
+
+from pten.base_api import ValidationError
 from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 from pten.keys import Keys
 
@@ -148,10 +151,11 @@ def test_app_msg_sender_no_receive_id(mocker, fs_keys_no_receiver):
     mock_post = mocker.patch("requests.post")
 
     app = FsAppMsgSender(keys=fs_keys_no_receiver)
-    response = app.send_text("hello world")
 
-    # 既没有传参也没有配置默认接收者：不发请求，直接返回错误
-    assert response == {"code": -1, "msg": app.errmsgs["receive_id_error"]}
+    # 既没有传参也没有配置默认接收者：不发请求，直接抛 ValidationError
+    with pytest.raises(ValidationError) as exc:
+        app.send_text("hello world")
+    assert exc.value.errMsg == app.errmsgs["receive_id_error"]
     assert mock_post.call_count == 0
 
 
@@ -159,9 +163,10 @@ def test_app_msg_sender_empty_content(mocker, fs_keys):
     mock_post = mocker.patch("requests.post")
 
     app = FsAppMsgSender(keys=fs_keys)
-    response = app.send_text("", receive_id="ou_test")
 
-    assert response == {"code": -1, "msg": app.errmsgs["text_error"]}
+    with pytest.raises(ValidationError) as exc:
+        app.send_text("", receive_id="ou_test")
+    assert exc.value.errMsg == app.errmsgs["text_error"]
     assert mock_post.call_count == 0
 
 
@@ -219,3 +224,30 @@ def test_fs_bot_rate_limiter_shared_via_keys():
     bot3 = FsBotMsgSender(keys=keys, webhook_key="another-fs-webhook-key")
     assert bot1.rate_limiter is bot2.rate_limiter
     assert bot1.rate_limiter is not bot3.rate_limiter
+
+
+def test_fs_bot_send_text_empty_raises(mocker):
+    # 校验失败不再返回 code -1 dict：抛 ValidationError 且不发请求
+    mock_post = mocker.patch("requests.post")
+
+    bot = FsBotMsgSender("pten_keys_example.ini")
+    with pytest.raises(ValidationError) as exc:
+        bot.send_text("")
+
+    assert exc.value.errMsg == bot.errmsgs["text_error"]
+    assert mock_post.call_count == 0
+
+
+def test_fs_bot_send_default_data_not_shared(mocker):
+    # 回归：_send 的 data 默认值曾是共享可变 dict，省略调用会跨调用残留键
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"code": 0, "msg": "success"}
+
+    bot = FsBotMsgSender("pten_keys_example.ini")
+    bot._send(msg_type="text")
+    first_body = json.loads(mock_post.call_args.kwargs["data"])
+    bot._send(msg_type="interactive")
+    second_body = json.loads(mock_post.call_args.kwargs["data"])
+
+    assert first_body == {"msg_type": "text"}
+    assert second_body == {"msg_type": "interactive"}

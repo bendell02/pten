@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from pten.base_api import ApiException
+from pten.base_api import ApiException, ValidationError
 from pten.fs_doc import FsDoc
 
 from .conftest import assert_fs_response, create_fs_mock_response
@@ -392,10 +392,10 @@ def test_append_text_blank(mocker, fs_keys):
     mock_post = mocker.patch("requests.post")
 
     doc = FsDoc(keys=fs_keys)
-    response = doc.append_text("doxcnA", "   \n  ")
 
-    # 空白文本不发请求，返回错误 dict
-    assert response == {"code": -1, "msg": "待插入的文本不能为空"}
+    # 空白文本不发请求，直接抛 ValidationError
+    with pytest.raises(ValidationError, match="文本不能为空"):
+        doc.append_text("doxcnA", "   \n  ")
     assert mock_post.call_count == 0
 
 
@@ -579,7 +579,7 @@ def test_append_markdown_single_subtree_over_limit(mocker, fs_keys):
 
     # 单个顶层子树自身超 1000 块（1 个 table + 1000 个子孙 = 1001 块，
     # 即超大表格的典型形状）：无法再按顶层子树切分，
-    # convert 后直接 ValueError，绝不发起越界的整批插入
+    # convert 后直接 ValidationError，绝不发起越界的整批插入
     child_ids = [f"c{i}" for i in range(1000)]
     big_tree = [
         {
@@ -607,7 +607,7 @@ def test_append_markdown_single_subtree_over_limit(mocker, fs_keys):
         MagicMock(json=lambda: {"code": 0, "msg": "success", "data": {}}),
     ]
 
-    with pytest.raises(ValueError, match="子树"):
+    with pytest.raises(ValidationError, match="子树"):
         doc.append_markdown("doxcnA", "|a|\n|-|\n|1|")
 
     # 只发了 convert（只读无副作用），未发起任何插入
@@ -618,10 +618,10 @@ def test_append_markdown_blank(mocker, fs_keys):
     mock_post = mocker.patch("requests.post")
 
     doc = FsDoc(keys=fs_keys)
-    response = doc.append_markdown("doxcnA", "  \n ")
 
-    # 空白 markdown 不发请求，返回错误 dict
-    assert response == {"code": -1, "msg": "待插入的markdown不能为空"}
+    # 空白 markdown 不发请求，直接抛 ValidationError
+    with pytest.raises(ValidationError, match="markdown不能为空"):
+        doc.append_markdown("doxcnA", "  \n ")
     assert mock_post.call_count == 0
 
 
@@ -800,10 +800,10 @@ def test_delete_last_blocks_root_not_in_first_page(mocker, fs_keys):
 def test_delete_last_blocks_invalid_count(fs_keys):
     doc = FsDoc(keys=fs_keys)
 
-    # count < 1 是参数错误，直接 ValueError（不发任何请求）
-    with pytest.raises(ValueError, match="count"):
+    # count < 1 是参数错误，直接 ValidationError（不发任何请求）
+    with pytest.raises(ValidationError, match="count"):
         doc.delete_last_blocks("doxcnA", count=0)
-    with pytest.raises(ValueError, match="count"):
+    with pytest.raises(ValidationError, match="count"):
         doc.delete_last_blocks("doxcnA", count=-1)
 
 
@@ -891,10 +891,10 @@ def test_append_markdown_from_file_blank(mocker, fs_keys, tmp_path):
     md_file.write_text("  \n ", encoding="utf-8")
 
     doc = FsDoc(keys=fs_keys)
-    response = doc.append_markdown_from_file("doxcnA", str(md_file))
 
-    # 空白文件复用 append_markdown 的空白输入行为：不发请求，返回错误 dict
-    assert response == {"code": -1, "msg": "待插入的markdown不能为空"}
+    # 空白文件复用 append_markdown 的空白输入行为：不发请求，抛 ValidationError
+    with pytest.raises(ValidationError, match="markdown不能为空"):
+        doc.append_markdown_from_file("doxcnA", str(md_file))
     assert mock_post.call_count == 0
 
 

@@ -9,7 +9,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from pten.base_api import AbstractApi, ApiException
+from pten.base_api import (
+    LOCAL_VALIDATION_ERROR,
+    AbstractApi,
+    ApiException,
+    ValidationError,
+)
 
 API_TYPE = {
     "POST": ["/post", "POST"],
@@ -292,3 +297,13 @@ def test_parse_response_http_400_with_structured_body_passes_through(
 
     assert response["code"] == 0
     assert mock_get.call_count == 2
+
+
+def test_validation_error_dual_inheritance():
+    # 双重继承：except ApiException（统一通道）与 except ValueError（旧通道）都能捕获
+    err = ValidationError("内容不能为空")
+    assert isinstance(err, ApiException)
+    assert isinstance(err, ValueError)
+    assert err.errCode == LOCAL_VALIDATION_ERROR == -2
+    assert err.errMsg == "内容不能为空"
+    assert str(err) == "errcode -2: 内容不能为空"

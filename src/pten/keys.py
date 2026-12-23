@@ -217,12 +217,13 @@ class Keys:
                 self._cfg_stamp = stamp
             return self.key_cfg
 
-    def _get_local_keys(self, section: str, options=[]):
+    def _get_local_keys(self, section: str, options=None):
         """Get keys from local file
         :param section: Section name of the keys
         :param options: The keys you want to get
         :return: list of the keys
         """
+        options = options or []
         with self._cfg_lock:
             cfg = self._get_cfg()
             try:
@@ -238,12 +239,13 @@ class Keys:
         """
         return self._get_local_keys(section, [option])[0]
 
-    def get_keys(self, section: str, options=[]):
+    def get_keys(self, section: str, options=None):
         """Get keys from local file
         :param section: Section name of the keys
         :param options: The keys you want to get
         :return: dict of the keys
         """
+        options = options or []
         res = {}
         for k, v in zip(options, self._get_local_keys(section, options)):
             res.update({k: v})

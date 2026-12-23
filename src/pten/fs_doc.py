@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 import requests
 
 from . import logger
+from .base_api import ValidationError
 from .fs_api import CORP_API_TYPE, FsCorpApi, fetch_all_pages, sub_url
 from .keys import Keys
 
@@ -254,14 +255,14 @@ class FsDoc:
         （插入父块 children 末尾）。
 
         :param document_id: 文档 token
-        :param text: 待插入的纯文本；为空或全空白时不发请求，返回 ``{"code": -1}`` 错误 dict
+        :param text: 待插入的纯文本；为空或全空白时不发请求，抛 ``ValidationError``
         :return: data.children 为新建的块（含服务端生成的 block_id），及 document_revision_id
         https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document-block/create
         """
         if not text or not text.strip():
             msg = "待插入的文本不能为空"
             logger.error(msg)
-            return {"code": -1, "msg": msg}
+            raise ValidationError(msg)
         block = {
             "block_type": 2,
             "text": {"elements": [{"text_run": {"content": text}}], "style": {}},
@@ -283,7 +284,7 @@ class FsDoc:
         文档根块调「创建嵌套块」（index 缺省 -1 = 插入末尾）。转换出的块超过 1000
         时按顶层子树分批插入；多批时返回最后一批的插入响应。插入与图片回填都是
         编辑操作，自动按最小间隔节流（0.34 秒），避免撞官方每秒 3 次的编辑限频。
-        单个顶层块子树自身超过 1000 块（如超大表格）时无法分批，抛 ``ValueError``
+        单个顶层块子树自身超过 1000 块（如超大表格）时无法分批，抛 ``ValidationError``
         ——拆分 markdown 后分次追加。
 
         图片自动回填：convert 产出的图片块只是占位（token 为空），每批插入后按官方
@@ -294,7 +295,7 @@ class FsDoc:
         失败仅记 warning 不中断整次追加（占位块保留）。
 
         :param document_id: 文档 token
-        :param markdown: markdown 文本；为空或全空白时不发请求，返回 ``{"code": -1}`` 错误 dict
+        :param markdown: markdown 文本；为空或全空白时不发请求，抛 ``ValidationError``
         :param base_dir: markdown 中相对路径图片的解析基准目录（str 或 Path）
         :return: 最后一次「创建嵌套块」的响应 dict（data.block_id_relations 为
             临时 id → 真实 block_id 的映射）；转换结果为空时返回 None
@@ -303,7 +304,7 @@ class FsDoc:
         if not markdown or not markdown.strip():
             msg = "待插入的markdown不能为空"
             logger.error(msg)
-            return {"code": -1, "msg": msg}
+            raise ValidationError(msg)
         convert_res = self.api.http_call(
             CORP_API_TYPE["DOC_BLOCK_CONVERT"],
             {"content_type": "markdown", "content": markdown},
@@ -332,7 +333,7 @@ class FsDoc:
         for top_id, tree in trees:
             if len(tree) > self._CONVERT_INSERT_LIMIT:
                 msg = f"单个顶层块子树含 {len(tree)} 块，超过单次插入上限 {self._CONVERT_INSERT_LIMIT}（如超大表格），请拆分 markdown 后分次追加"
-                raise ValueError(msg)
+                raise ValidationError(msg)
             if batch and size + len(tree) > self._CONVERT_INSERT_LIMIT:
                 batches.append(batch)
                 batch, size = [], 0
@@ -458,7 +459,7 @@ class FsDoc:
         """
         if count < 1:
             msg = f"count 须为不小于 1 的整数，当前为 {count}"
-            raise ValueError(msg)
+            raise ValidationError(msg)
         # 根 page 块的 block_id 即 document_id，其 children 为顶层块的有序 id 列表；
         # 根块在文档序中排第一，单页通常即含根块，免为读 children 而全量聚合，拿不到再全量聚合兜底
         res = self.list_blocks(document_id, fetch_all=False)

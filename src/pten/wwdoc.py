@@ -6,6 +6,7 @@ This module implements the Doc class.
 
 """
 
+from .base_api import ValidationError
 from .keys import Keys
 from .wwapi import CORP_API_TYPE, CorpApi
 
@@ -30,10 +31,12 @@ class Doc:
 
     def solve_docid_formid(self, docid, formid):
         if docid and formid:
-            raise ValueError("docid and formid cannot be provided at the same time")
+            raise ValidationError(
+                "docid and formid cannot be provided at the same time"
+            )
 
         if docid is None and formid is None:
-            raise ValueError("docid or formid must be provided")
+            raise ValidationError("docid or formid must be provided")
 
         data = {}
         if docid is not None:
@@ -45,7 +48,7 @@ class Doc:
 
     def rename_doc(self, new_name, docid=None, formid=None):
         data = self.solve_docid_formid(docid, formid)
-        data = {"new_name": new_name}
+        data["new_name"] = new_name
 
         return self.api.http_call(CORP_API_TYPE["WEDOC_RENAME"], data)
 

@@ -458,6 +458,11 @@ SERVICE_CORP_API_TYPE = {
 
 
 class ServiceCorpApi(CorpApi):
+    """第三方服务商代开发应用 API：suite / corp token 走 Keys 双层缓存与并发守卫。
+
+    刷新链路的锁嵌套方向恒为 corp→suite（GET_SUITE_TOKEN 自身不带 token），不会死锁。
+    """
+
     def __init__(
         self,
         suite_id,
@@ -477,14 +482,17 @@ class ServiceCorpApi(CorpApi):
         self.auth_corpid = auth_corpid
         self.permanent_code = permanent_code
 
-        self.access_token = None
-        self.suite_access_token = None
+        # suite_ticket 由企微定期推送更新，不参与缓存键，避免每次推送都作废缓存
+        self._suite_token_key = make_token_key("ww_suite_", suite_id, suite_secret)
+        self._corp_token_key = make_token_key(
+            "ww_suite_corp_", suite_id, str(auth_corpid), str(permanent_code)
+        )
 
     ## override CorpApi 的 refreshAccessToken， 使用第三方服务商的方法
     def get_access_token(self):
-        if self.access_token is None:
-            self.refresh_access_token()
-        return self.access_token
+        return self.keys.get_access_token(
+            self._corp_token_key, refresh=self.refresh_access_token
+        )
 
     def refresh_access_token(self):
         response = self.http_call(
@@ -494,13 +502,18 @@ class ServiceCorpApi(CorpApi):
                 "permanent_code": self.permanent_code,
             },
         )
-        self.access_token = response.get("access_token")
+        access_token = response.get("access_token")
+        self.keys.save_access_token(
+            self._corp_token_key, access_token, response.get("expires_in", 7200)
+        )
+
+        return access_token
 
     ##
     def get_suite_access_token(self):
-        if self.suite_access_token is None:
-            self.refresh_suite_access_token()
-        return self.suite_access_token
+        return self.keys.get_access_token(
+            self._suite_token_key, refresh=self.refresh_suite_access_token
+        )
 
     def refresh_suite_access_token(self):
         response = self.http_call(
@@ -511,7 +524,12 @@ class ServiceCorpApi(CorpApi):
                 "suite_ticket": self.suite_ticket,
             },
         )
-        self.suite_access_token = response.get("suite_access_token")
+        suite_access_token = response.get("suite_access_token")
+        self.keys.save_access_token(
+            self._suite_token_key, suite_access_token, response.get("expires_in", 7200)
+        )
+
+        return suite_access_token
 
 
 SERVICE_PROVIDER_API_TYPE = {
@@ -534,16 +552,18 @@ SERVICE_PROVIDER_API_TYPE = {
 
 
 class ServiceProviderApi(AbstractApi):
+    """第三方服务商自身的 API：provider token 走 Keys 缓存（同 ServiceCorpApi）。"""
+
     def __init__(self, corpid, provider_secret, keys_filepath=None, keys: Keys = None):
         super().__init__(keys_filepath, keys=keys)
         self.corpid = corpid
         self.provider_secret = provider_secret
-        self.provider_access_token = None
+        self._token_key = make_token_key("ww_provider_", corpid, provider_secret)
 
     def get_provider_access_token(self):
-        if self.provider_access_token is None:
-            self.refresh_provider_access_token()
-        return self.provider_access_token
+        return self.keys.get_access_token(
+            self._token_key, refresh=self.refresh_provider_access_token
+        )
 
     def refresh_provider_access_token(self):
         response = self.http_call(
@@ -553,4 +573,9 @@ class ServiceProviderApi(AbstractApi):
                 "provider_secret": self.provider_secret,
             },
         )
-        self.provider_access_token = response.get("provider_access_token")
+        provider_access_token = response.get("provider_access_token")
+        self.keys.save_access_token(
+            self._token_key, provider_access_token, response.get("expires_in", 7200)
+        )
+
+        return provider_access_token

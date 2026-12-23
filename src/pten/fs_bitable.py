@@ -9,6 +9,7 @@ pten.fs_bitable
 
 from enum import IntEnum
 
+from .base_api import ValidationError
 from .fs_api import CORP_API_TYPE, FsCorpApi, fetch_all_pages, sub_url
 from .keys import Keys
 
@@ -257,7 +258,7 @@ class FsBitable:
         :param table_id: 数据表 table_id
         :param fields: 待校验的记录数据，键为字段名（形状同 create_record 的 fields）
         :param view_id: 限定按某视图的字段集合校验，不传用全部字段
-        :param raise_on_error: True（默认）时校验不过抛 ValueError；False 时仅返回问题列表
+        :param raise_on_error: True（默认）时校验不过抛 ValidationError；False 时仅返回问题列表
         :return: 问题字符串列表，空列表表示全部通过
         """
         if not fields:  # 无待校验字段，直接放行，避免白跑一次拉取
@@ -283,7 +284,8 @@ class FsBitable:
             issues.extend(self._check_value_type(name, ftype, value))
 
         if issues and raise_on_error:
-            raise ValueError("字段校验未通过：\n  " + "\n  ".join(issues))
+            msg = "字段校验未通过：\n  " + "\n  ".join(issues)
+            raise ValidationError(msg)
         return issues
 
     def delete_table(self, app_token, table_id, **kwargs):

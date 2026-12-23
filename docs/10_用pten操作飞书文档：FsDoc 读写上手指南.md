@@ -107,7 +107,7 @@ for block in resp["data"]["items"]:
 resp = doc.append_text(document_id, "本周无重大故障\n值班按计划轮换")
 print(resp["data"]["children"][0]["block_id"])  # 服务端生成的新块 ID
 
-# 空白文本不发请求，直接返回本地错误 dict：{"code": -1, "msg": "待插入的文本不能为空"}
+# 空白文本不发请求，直接抛 pten.base_api.ValidationError："待插入的文本不能为空"
 ```
 
 注意软换行的语义：`append_text` 里的 `\n` 是**同一段落内**的换行，不是分段。要让每行独立成段，用下一节的 `append_markdown`。
@@ -240,7 +240,7 @@ app.send_card("周报已生成", "本周运维周报已写入文档，请查收"
 - **表格块能改行列吗**：不能。表格作为块整体追加、整体删除都行，但行列的增删要走「更新块」接口，本封装未覆盖；
 - **删错了能恢复吗**：`delete_last_blocks` 是真实删除，代码侧没有恢复接口——飞书文档自带版本历史可以人工找回，但更稳的做法是小批量写、写完 `get_raw_content` 核对再继续；
 - **token 要自己管吗**：不用。`FsCorpApi` 自动取 `tenant_access_token`、以 `Authorization: Bearer` 请求头携带、持久化到 `pten_token.json`，命中过期码（`99991661`/`99991663`）时自动刷新并重试，最多 3 次；
-- **怎么判断成功**：`resp["code"] == 0`（`msg == "success"`）；`append_text`/`append_markdown` 传空内容时不发请求，返回 `{"code": -1, "msg": ...}` 的本地错误 dict，按失败处理即可。
+- **怎么判断成功**：`resp["code"] == 0`（`msg == "success"`）；`append_text`/`append_markdown` 传空内容时不发请求，直接抛 `ValidationError`（v0.5.0 起，不再返回错误 dict），调用处按需 `try/except` 即可。
 
 ## 7. 小结
 

@@ -43,12 +43,12 @@ pten-gui        # 等价：python -m pten.gui
 
 ### 模块速查
 
-- `keys.py` —— 其余模块唯一的配置依赖：查找链解析 + INI 按 mtime/size 指纹缓存复用 + token/ticket 双层缓存（内存 + `pten_token.json`，键为 `ww_`/`fs_` + sha1(凭证)，7200s 过期；文件写入锁内原子替换，损坏文件按空缓存自愈）+ 限速器注册表（`get_rate_limiter` 按键隔离，同一凭证的多实例共享滑动窗口配额）。缓存缺失/损坏/过期统一抛 `TokenError`，wwapi/fs_api 只捕获它触发刷新。公开类都接受可选 `keys: Keys` 注入，共享同一份缓存。
-- `base_api.py` —— 共享 HTTP 底座：`http_call` 分发、URL 构造、token 替换、`_get_headers` 钩子、响应检查、过期重试；另有 `ApiException` 与 `make_token_key`。
-- `wwapi.py` / `fs_api.py` —— 端点字典（逻辑名 → `[shortUrl, method]`）+ 配置子类（WW：`BotApi`/`CorpApi`/`ServiceCorpApi`/`ServiceProviderApi`；飞书：`FsBotApi`/`FsCorpApi`）。
-- `wwmessager.py` / `fs_messager.py` —— 消息发送：webhook 机器人经 `utils.RateLimiter` 滑动窗口限速（企微 20 条/分钟，飞书 100 条/分钟且 5 条/秒；限速器按 webhook_key 挂在 `Keys` 上，同 key 多实例共享配额，放行时间戳记在请求实际发出时刻、超限睡眠不漂移窗口）+ 自建应用（WW `AppMsgSender` 按有无 `chatid` 路由；飞书 `FsAppMsgSender` 缺 `receive_id` 时回落 `[fs]` 配置的默认收件人，两者都缺不发请求、直接返回错误 dict）。
+- `keys.py` —— 其余模块唯一的配置依赖：查找链解析 + INI 按 mtime/size 指纹缓存复用 + token/ticket 双层缓存（内存 + `pten_token.json`，键为厂商前缀（`ww_`/`ww_suite_`/`ww_suite_corp_`/`ww_provider_`/`fs_`）+ sha1(凭证)，7200s 过期；文件写入锁内原子替换，损坏文件按空缓存自愈）+ 限速器注册表（`get_rate_limiter` 按键隔离，同一凭证的多实例共享滑动窗口配额）。缓存缺失/损坏/过期统一抛 `TokenError`，wwapi/fs_api 只捕获它触发刷新。公开类都接受可选 `keys: Keys` 注入，共享同一份缓存。
+- `base_api.py` —— 共享 HTTP 底座：`http_call` 分发、URL 构造、token 替换、`_get_headers` 钩子、响应检查、过期重试；另有 `ApiException`（其子类 `ValidationError`：本地参数/内容校验失败，errCode 固定 -2，双重继承 `ValueError`，旧代码 `except ValueError` 仍兼容）与 `make_token_key`。错误码约定：负数为本地产生（-1 传输/未知、-2 校验），正数一律厂商原生码。
+- `wwapi.py` / `fs_api.py` —— 端点字典（逻辑名 → `[shortUrl, method]`）+ 配置子类（WW：`BotApi`/`CorpApi`/`ServiceCorpApi`/`ServiceProviderApi`；飞书：`FsBotApi`/`FsCorpApi`）。服务商 token（suite/corp/provider）同样走 Keys 持久化缓存与 refresh_guard 并发守卫（锁嵌套方向恒为 corp→suite，不会死锁）。
+- `wwmessager.py` / `fs_messager.py` —— 消息发送：webhook 机器人经 `utils.RateLimiter` 滑动窗口限速（企微 20 条/分钟，飞书 100 条/分钟且 5 条/秒；限速器按 webhook_key 挂在 `Keys` 上，同 key 多实例共享配额，放行时间戳记在请求实际发出时刻、超限睡眠不漂移窗口）+ 自建应用（WW `AppMsgSender` 按有无 `chatid` 路由；飞书 `FsAppMsgSender` 缺 `receive_id` 时回落 `[fs]` 配置的默认收件人，两者都缺不发请求、抛 `ValidationError`）。全包高层的本地校验失败统一抛 `ValidationError`。
 - `wwcontact.py` / `wwdoc.py` —— 通讯录（用 `contact_sync_secret` 而非 `app_secret`）/ wedoc·smartsheet·form 端点。
-- `fs_bitable.py` / `fs_doc.py` —— 飞书多维表格 / 文档（docx）高层封装，路径占位符按调用替换。
+- `fs_bitable.py` / `fs_doc.py` —— 飞书多维表格 / 文档（docx）高层封装，路径占位符按调用替换；本地校验（空文本、字段预检、块数上限等）抛 `ValidationError`。
 - `wwcrypt.py` —— 回调加解密 `WXBizMsgCrypt`，vendored 自 weworkapi_python。
 - `notice.py` —— 提醒助手：`Birthday`（农历+阳历，apscheduler 自动排下一年）/ `LLM`（OpenAI 兼容，配置读 `[llm:<name>]` 节或回落 `[notice] llm_*`，显式参数优先；取代 `Deepseek`）/ `Weather`（心知天气）。
 - `utils.py` —— 包内公共工具（日志简述 `brief_for_log`/`brief_text`、敏感参数屏蔽 `mask_url`/`mask_args`、滑动窗口限速 `RateLimiter`），区别于对外的 `tools/` 子包。

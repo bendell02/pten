@@ -270,8 +270,8 @@ class AbstractApi:
     def _normalize_files(files):
         """把 files 中的文件对象读成 bytes（读后关闭句柄），返回可安全重发的副本。
 
-        其余形态（bytes / str / 元组）原样保留；裸文件对象用 requests 的
-        guess_filename 补文件名，multipart 各字段与不归一化时一致。
+        bytes / str 原样保留；元组/列表结构保持，其中的文件对象同样读取；
+        裸文件对象用 requests 的 guess_filename 补文件名，multipart 各字段与不归一化时一致。
         """
 
         def read_and_close(payload):

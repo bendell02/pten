@@ -17,6 +17,7 @@ from pathlib import Path
 from stat import S_ISREG
 
 from . import DEFAULT_LOG_PATH, logger, setup_logging
+from .utils import RateLimiter
 
 
 class TokenError(Exception):
@@ -133,6 +134,9 @@ class Keys:
         # 缓存键 -> 刷新锁（见 refresh_guard）
         self._refresh_locks = {}
         self._refresh_locks_guard = threading.Lock()
+        # 限速键 -> RateLimiter（见 get_rate_limiter）
+        self._rate_limiters = {}
+        self._rate_limiters_guard = threading.Lock()
 
         # 按 [globals] log_path / debug_mode 配置日志文件路径与级别
         setup_logging(log_path=self.get_log_path(), debug=self.get_debug_mode())
@@ -364,6 +368,29 @@ class Keys:
         """
         with self._refresh_locks_guard:
             return self._refresh_locks.setdefault(cache_key, threading.Lock())
+
+    def get_rate_limiter(self, limiter_key: str, *windows) -> RateLimiter:
+        """返回 limiter_key 对应的限速器（同键同实例），供按凭证共享限速配额。
+
+        服务端频控按凭证（如机器人 webhook_key）计数而非按客户端实例：限速器
+        挂在 Keys 上按键隔离，注入同一 Keys 的多个 sender 对同一凭证自然共享
+        滑动窗口；各自建 Keys 时互不互斥（与 refresh_guard 同一约定，跨实例
+        共享靠调用方注入同一 Keys）。窗口参数仅首次创建时生效，后续同键调用
+        直接返回已有实例；传入窗口与既有不一致时记 warning，不静默吞掉漂移。
+
+        :param limiter_key: 限速键，建议含厂商前缀与凭证，如 ``"ww_bot:" + webhook_key``
+        :param windows: 一个或多个 (max_calls, window_seconds) 约束，见
+            :class:`utils.RateLimiter`
+        """
+        with self._rate_limiters_guard:
+            limiter = self._rate_limiters.get(limiter_key)
+            if limiter is None:
+                limiter = RateLimiter(*windows)
+                self._rate_limiters[limiter_key] = limiter
+            elif windows and limiter.windows != tuple(windows):
+                msg = f"限速键 {limiter_key} 已有窗口 {limiter.windows}，本次传入 {tuple(windows)} 被忽略"
+                logger.warning(msg)
+            return limiter
 
     def get_access_token(self, token_key, refresh=None):
         """读取 access token：内存缓存 → 磁盘缓存；未命中时在守卫锁内调 refresh

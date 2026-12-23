@@ -7,7 +7,12 @@ pten.utils
 
 import json
 import re
+import threading
+import time
+from collections import deque
 from typing import Optional
+
+from . import logger
 
 # 值不应写进日志的参数名（大小写不敏感、整体匹配）：token 与各类 secret
 SENSITIVE_KEYS = frozenset(
@@ -98,3 +103,71 @@ def brief_for_log(
 
     text = json.dumps(walk(data), ensure_ascii=False, default=str)
     return brief_text(text, max_len)
+
+
+class RateLimiter:
+    """滑动窗口限速器：任一 window_seconds 窗口内最多放行 max_calls 次，
+    支持多个窗口同时约束（如飞书机器人的 100 条/分钟 且 5 条/秒）。
+
+    :meth:`wait` 阻塞到当前时刻允许放行，并在真正放行的那一刻（即请求实际
+    发出的时刻）才记录时间戳：不会「睡前记时间戳」导致窗口漂移，也没有
+    put/full/get 复合操作的竞态。限速器自身线程安全；时间戳取单调时钟，
+    不受系统时间调整影响。
+
+    :param windows: 一个或多个 ``(max_calls, window_seconds)`` 约束，一次放行
+        须同时满足所有窗口，如 ``(20, 60)`` 或 ``(100, 60), (5, 1)``
+    :param clock: 取当前时间戳的单调时钟，缺省 :func:`time.monotonic`，
+        可注入假时钟供测试
+    :param sleep: 阻塞等待函数，缺省 :func:`time.sleep`，可注入供测试
+    """
+
+    # 限速触发后多睡这么多秒再复查，避免在临界点因时钟粒度过早醒来、反复空转
+    _SLEEP_MARGIN = 0.01
+
+    def __init__(self, *windows, clock=time.monotonic, sleep=time.sleep):
+        if not windows:
+            msg = "windows 不能为空，至少给出一个 (max_calls, window_seconds) 约束"
+            raise ValueError(msg)
+        for max_calls, window_seconds in windows:
+            if max_calls < 1 or window_seconds <= 0:
+                msg = f"窗口约束须满足 max_calls >= 1 且 window_seconds > 0，当前为 ({max_calls}, {window_seconds})"
+                raise ValueError(msg)
+        self._windows = tuple(windows)
+        # 每个窗口一个单调时间戳队列，按放行先后有序
+        self._stamps = [deque() for _ in windows]
+        self._lock = threading.Lock()
+        self._clock = clock
+        self._sleep = sleep
+
+    @property
+    def windows(self):
+        """已配置的窗口约束，``((max_calls, window_seconds), ...)`` 元组。"""
+        return self._windows
+
+    def wait(self):
+        """阻塞到允许放行；返回前已记录本次放行的时间戳，可随即发起请求。"""
+        while True:
+            sleep_time = self._try_acquire()
+            if sleep_time is None:
+                return
+            logger.debug(f"触发滑动窗口限速，等待 {sleep_time:.2f}s")
+            self._sleep(sleep_time)
+
+    def _try_acquire(self):
+        """所有窗口都有余量时把当前时间戳记入各窗口并返回 None；
+        否则返回建议等待的秒数（本次不记时间戳）。"""
+        with self._lock:
+            now = self._clock()
+            sleep_time = 0.0
+            for stamps, (max_calls, window_seconds) in zip(self._stamps, self._windows):
+                # 丢弃已滑出窗口的时间戳
+                while stamps and now - stamps[0] >= window_seconds:
+                    stamps.popleft()
+                if len(stamps) >= max_calls:
+                    # 需等到最旧时间戳滑出窗口；多个窗口超限时取等待最久者
+                    sleep_time = max(sleep_time, window_seconds - (now - stamps[0]))
+            if sleep_time > 0:
+                return sleep_time + self._SLEEP_MARGIN
+            for stamps in self._stamps:
+                stamps.append(now)
+            return None

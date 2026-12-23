@@ -697,3 +697,25 @@ def test_ticket_refresh_nests_token_guard_no_deadlock(tmp_path, mocker):
     assert result["ticket"] == "fake-ticket"
     # token 与 ticket 各真实请求一次
     assert mock_get.call_count == 2
+
+
+def test_get_rate_limiter_shared_by_key(tmp_path):
+    # 同键同限速器实例、不同键互不影响：sender 注入同一 Keys 时按凭证共享限速配额
+    keys = _make_example_keys(tmp_path)
+    limiter_a = keys.get_rate_limiter("ww_bot:k1", (20, 60))
+    limiter_b = keys.get_rate_limiter("ww_bot:k1", (20, 60))
+    limiter_c = keys.get_rate_limiter("ww_bot:k2", (20, 60))
+    assert limiter_a is limiter_b
+    assert limiter_a is not limiter_c
+    assert limiter_a.windows == ((20, 60),)
+
+
+def test_get_rate_limiter_windows_mismatch_warns(tmp_path, caplog):
+    # 同键传入不同窗口：沿用既有实例并告警，不静默吞掉配置漂移
+    keys = _make_example_keys(tmp_path)
+    limiter = keys.get_rate_limiter("ww_bot:k1", (20, 60))
+    again = keys.get_rate_limiter("ww_bot:k1", (30, 60))
+    assert again is limiter
+    assert again.windows == ((20, 60),)
+    assert "ww_bot:k1" in caplog.text
+    assert "被忽略" in caplog.text

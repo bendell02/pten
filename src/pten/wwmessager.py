@@ -9,10 +9,8 @@ Many codes are from “corpwechatbot"
 """
 
 import base64
-import time
 from hashlib import md5
 from pathlib import Path
-from queue import Queue
 from typing import Optional
 
 from . import logger
@@ -214,7 +212,10 @@ class BotMsgSender(MsgSender):
     ):
         super().__init__(keys_filepath, keys=keys, **kwargs)
         self.api = BotApi(keys_filepath, webhook_key=webhook_key, keys=self.keys)
-        self.queue = Queue(20)  # 机器人消息频率限制为每分钟不超过20条消息
+        # 企业微信机器人频率限制：每分钟不超过 20 条消息
+        self.rate_limiter = self.keys.get_rate_limiter(
+            "ww_bot:" + self.api.webhook_key, (20, 60)
+        )
 
     def _get_media_id(self, media_type: str, p_media: Path):
         if media_type not in ["voice", "file"]:
@@ -243,15 +244,8 @@ class BotMsgSender(MsgSender):
         """
         data["msgtype"] = msg_type
 
-        now = time.time()
-        self.queue.put(now)
-        if self.queue.full():
-            # 限制每分钟20条消息，超限则进行睡眠等待
-            interval_time = now - self.queue.get()
-            if interval_time < 60:
-                sleep_time = int(60 - interval_time) + 1
-                logger.debug(f"机器人每分钟限制20条消息，需等待 {sleep_time} s")
-                time.sleep(sleep_time)
+        # 限速等待：每分钟 20 条的窗口无余量时阻塞到有额度为止
+        self.rate_limiter.wait()
 
         logger.info(f"发送机器人消息: {brief_for_log(data)}")
         return self.api.http_call(BOT_API_TYPE["WEBHOOK_SEND"], data)

@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
 
+from pten.keys import Keys
 from pten.wwmessager import AppMsgSender, BotMsgSender
 
 from .conftest import assert_ww_response
@@ -277,3 +278,33 @@ def test_app_send_logs_message_content(mocker, caplog):
     assert "发送应用消息" in caplog.text
     assert "hello from app" in caplog.text
     assert "user1" in caplog.text
+
+
+def test_bot_rate_limiter_config():
+    # 企业微信机器人配额：每分钟 20 条
+    bot = BotMsgSender("pten_keys_example.ini")
+    assert bot.rate_limiter.windows == ((20, 60),)
+
+
+def test_bot_send_waits_on_rate_limiter(mocker):
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+    bot = BotMsgSender("pten_keys_example.ini")
+    mock_wait = mocker.patch.object(bot.rate_limiter, "wait")
+    response = bot.send_text(content="hello")
+
+    assert_ww_response(response)
+    # _send 在发请求前经限速器等待
+    mock_wait.assert_called_once()
+
+
+def test_bot_rate_limiter_shared_via_keys():
+    # 服务端配额按 webhook_key 计数而非按客户端实例：注入同一 Keys 且
+    # webhook_key 相同时，多个 sender 实例共享同一限速器；不同 key 各限各的
+    keys = Keys("pten_keys_example.ini")
+    bot1 = BotMsgSender(keys=keys)
+    bot2 = BotMsgSender(keys=keys)
+    bot3 = BotMsgSender(keys=keys, webhook_key="another-webhook-key")
+    assert bot1.rate_limiter is bot2.rate_limiter
+    assert bot1.rate_limiter is not bot3.rate_limiter

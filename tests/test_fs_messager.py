@@ -190,3 +190,32 @@ def test_app_send_logs_message_content(mocker, caplog, fs_keys):
     assert "发送飞书应用消息" in caplog.text
     assert "hello fs app" in caplog.text
     assert "ou_test" in caplog.text
+
+
+def test_fs_bot_rate_limiter_config():
+    # 飞书自定义机器人官方配额：每分钟 100 条且每秒 5 条（不再沿用企微的 20/min）
+    bot = FsBotMsgSender("pten_keys_example.ini")
+    assert bot.rate_limiter.windows == ((100, 60), (5, 1))
+
+
+def test_fs_bot_send_waits_on_rate_limiter(mocker):
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"code": 0, "msg": "success"}
+
+    bot = FsBotMsgSender("pten_keys_example.ini")
+    mock_wait = mocker.patch.object(bot.rate_limiter, "wait")
+    response = bot.send_text(content="hello")
+
+    assert_fs_response(response)
+    mock_wait.assert_called_once()
+
+
+def test_fs_bot_rate_limiter_shared_via_keys():
+    # 注入同一 Keys 且 webhook_key 相同时，多个 sender 实例共享同一限速器；
+    # 不同 webhook_key 各限各的
+    keys = Keys("pten_keys_example.ini")
+    bot1 = FsBotMsgSender(keys=keys)
+    bot2 = FsBotMsgSender(keys=keys)
+    bot3 = FsBotMsgSender(keys=keys, webhook_key="another-fs-webhook-key")
+    assert bot1.rate_limiter is bot2.rate_limiter
+    assert bot1.rate_limiter is not bot3.rate_limiter

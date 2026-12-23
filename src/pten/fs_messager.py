@@ -6,9 +6,7 @@ This module implements the Messager class for Feishu.
 """
 
 import json
-import time
 from pathlib import Path
-from queue import Queue
 from typing import Optional
 
 from . import logger
@@ -159,7 +157,10 @@ class FsBotMsgSender(FsMsgSender):
     ):
         super().__init__(keys_filepath, keys=keys, **kwargs)
         self.api = FsBotApi(keys_filepath, webhook_key=webhook_key, keys=self.keys)
-        self.queue = Queue(20)  # 机器人消息频率限制为每分钟不超过20条消息
+        # 飞书自定义机器人频率限制：每分钟不超过 100 条且每秒不超过 5 条
+        self.rate_limiter = self.keys.get_rate_limiter(
+            "fs_bot:" + self.api.webhook_key, (100, 60), (5, 1)
+        )
 
     def _send(
         self,
@@ -175,15 +176,8 @@ class FsBotMsgSender(FsMsgSender):
         """
         data["msg_type"] = msg_type
 
-        now = time.time()
-        self.queue.put(now)
-        if self.queue.full():
-            # 限制每分钟20条消息，超限则进行睡眠等待
-            interval_time = now - self.queue.get()
-            if interval_time < 60:
-                sleep_time = int(60 - interval_time) + 1
-                logger.debug(f"机器人每分钟限制20条消息，需等待 {sleep_time} s")
-                time.sleep(sleep_time)
+        # 限速等待：100 条/分钟且 5 条/秒的双窗口无余量时阻塞到有额度为止
+        self.rate_limiter.wait()
 
         logger.info(f"发送飞书机器人消息: {brief_for_log(data)}")
         return self.api.http_call(BOT_API_TYPE["WEBHOOK_SEND"], data)

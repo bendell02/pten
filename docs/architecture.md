@@ -43,7 +43,7 @@ pten/
 │   │   ├── __init__.py    # 仅 docstring：import pten.gui 不加载 nicegui
 │   │   ├── app.py         # 两页装配（企业微信 / 飞书机器人发送），import nicegui
 │   │   └── __main__.py    # python -m pten.gui 入口
-│   ├── utils.py           # 公共工具函数（如 brief_for_log，供包内各模块共享）
+│   ├── utils.py           # 公共工具函数（brief_for_log、RateLimiter 等，供包内各模块共享）
 │   └── wwcrypt.py         # 回调消息加解密（vendored）
 ├── tests/                 # pytest 测试（conftest.py 会把 src/ 加入 sys.path）
 ├── docs/                  # 教程与架构文档
@@ -77,10 +77,10 @@ pten/
         │  组合：底座持有一个 Keys 实例
         ▼
 配置与状态    keys.Keys
-  配置文件查找链 + token/ticket 双层缓存
+  配置文件查找链 + token/ticket 双层缓存 + 限速器注册表（按凭证共享）
 
 独立模块（不在分层栈上，仅依赖 keys 或无依赖）
-  · utils.py      brief_for_log 等公共工具（供高层 sender 共享，不依赖 keys/base_api）
+  · utils.py      brief_for_log / RateLimiter 等公共工具（供高层 sender 与 keys 共享，不依赖 keys/base_api）
   · notice.py     Notice / Birthday / LLM / Deepseek / Weather
   · tools/        PypiStats（PyPI 下载量查询）、Jev（TypeSafe AI jev 模型）等工具
   · tools/ai_gateway/  LLM 凭证网关（复用 wwcrypt 信封；详见 §4）
@@ -94,13 +94,14 @@ pten/
 
 ### 4.1 配置与状态层 — `keys.py`
 
-`Keys` 是所有其他模块唯一的配置依赖，负责三件事：
+`Keys` 是所有其他模块唯一的配置依赖，负责四件事：
 
 - **定位并读取配置文件**：查找链（显式路径 → `PTEN_KEYS_FILE` → `./pten_keys.ini` → `~/.pten/pten_keys.ini`，前两级严格、后两级探测）由 `_resolve_keys_filepath` 实现；文件按 UTF-8 读，失败回落本机编码以兼容老的 GBK 文件。节（section）包括 `ww` / `fs` / `globals` / `proxies` / `notice` / `jev`，以及任意多个 `[llm:<name>]` provider 节（`list_llm_providers` 枚举）。解析结果按文件 `(st_mtime_ns, st_size)` 指纹缓存复用（`_get_cfg`）：指纹未变时取 key 零磁盘 I/O，变了自动重读——「改了 keys 文件何时生效」有统一答案
 - **提供类型化读取**：`get_key` / `get_keys` / `get_debug_mode` / `get_log_path` / `get_proxies` / `get_bot_weebhook_key` / `get_contact_sync_secret` / `get_fs_receive_id*` 等
 - **持有 token/ticket 缓存**（详见第 6 节）：内存字典 + `pten_token.json` 持久化，两者都跟随最终解析出的配置文件所在目录
+- **持有限速器注册表**：`get_rate_limiter(limiter_key, *windows)` 按键返回共享的 `utils.RateLimiter`（同键同实例，窗口参数仅首次创建时生效）。机器人 sender 以 `"ww_bot:" / "fs_bot:" + webhook_key` 为键取用——服务端频控按凭证计数而非按客户端实例，注入同一 `Keys` 的多个 sender 对同一 webhook 自然共享滑动窗口
 
-所有公开类都接受 `keys_filepath=None`（触发查找链）和一个可选的 `keys: Keys`——注入同一个 `Keys` 实例即可让企业微信和飞书模块**共享一份 token 缓存**。
+所有公开类都接受 `keys_filepath=None`（触发查找链）和一个可选的 `keys: Keys`——注入同一个 `Keys` 实例即可让企业微信和飞书模块**共享一份 token 缓存**（限速器注册表同理）。
 
 ### 4.2 共享底座 — `base_api.py`
 
@@ -145,10 +146,10 @@ pten/
 
 | 模块 | 类 | 职责要点 |
 |---|---|---|
-| `fs_messager.py` | `FsMsgSender` / `FsBotMsgSender` / `FsAppMsgSender` | webhook 文本/卡片；自建应用按 `receive_id` + `receive_id_type`（open_id/user_id/union_id/email/chat_id）发 `im/v1/messages`，`content` 按 im API 序列化为 JSON；省略 `receive_id` 时回退 `[fs]` 配置的默认收件人 |
+| `fs_messager.py` | `FsMsgSender` / `FsBotMsgSender` / `FsAppMsgSender` | webhook 文本/卡片（滑动窗口限速每分钟 100 条且每秒 5 条——飞书官方配额，限速器按 webhook_key 挂在 `Keys` 上共享）；自建应用按 `receive_id` + `receive_id_type`（open_id/user_id/union_id/email/chat_id）发 `im/v1/messages`，`content` 按 im API 序列化为 JSON；省略 `receive_id` 时回退 `[fs]` 配置的默认收件人 |
 | `fs_bitable.py` | `FsBitable` / `FsFieldType` | 多维表格应用/数据表/记录的增删改查、列出字段（`list_fields`）、按条件查询记录（`search_records`，`filter`/`sort` 等走请求体、`user_id_type` 与分页参数走 URL）；`list_tables` / `list_fields` / `search_records` 三个列表接口共享 `fs_api.fetch_all_pages` 翻页聚合（与 `fs_doc.list_blocks` 共用；默认 `fetch_all=True` 聚合并返回响应 dict——data.items 为全量、缺省 `page_size` 取端点上限，`fetch_all=False` 单页返回原始响应）；`FsFieldType` 是字段类型枚举（`IntEnum`，与裸数字等价）；路径占位符由 `sub_url` 替换；`validate_record_fields` 拉取（聚合版 `list_fields`）字段清单后本地预检未知字段、只读/系统字段及标量字段取值形状（数字/日期/复选框，日期须传毫秒时间戳而非字符串） |
 | `fs_doc.py` | `FsDoc` | 飞书文档（docx）：创建/获取文档、纯文本内容（`get_raw_content`，段落以 `\n` 分隔）、全部块（`list_blocks`，共享 `fs_api.fetch_all_pages` 聚合，根 page 块的 children 即顶层块顺序）；`append_text` 把一段纯文本作为一个文本块插到文档顶层末尾（多行 `\n` 为软换行）；`append_markdown` 走 convert 全局端点转块 + 「创建嵌套块」对根块两步插入（剥离 Table 块只读字段 merge_info、超 1000 块按顶层子树分批——单棵子树自身超限、如超大表格时抛 `ValueError`；图片块插入后自动回填素材——下载/读取 → drive `upload_all` 上传 → PATCH `replace_image`，单张失败仅告警），`append_markdown_from_file` 读文件后走同一流程；`delete_last_blocks(count=1)` 删除末尾 count 个顶层块（任意类型、连带子树，按 children 区间 `[len-count, len)` 左闭右开一次删除，走 `DELETE_BODY` 分发，不足 count 时全删），无顶层块时不发请求返回 None；`list_folder_files(folder_token=None)` 获取云空间文件夹的文件清单（仅当前层级、不递归；条目在 `data.files`、下一页标记 `next_page_token`，故 `fetch_all_pages` 的条目/标记键名可配；缺省 folder_token 为根目录，服务端不支持分页 → 不拼分页参数一次返回全部；`order_by`/`direction`/`user_id_type` 走查询串，`page_size` 上限 200）；`transfer_owner(token, member_id, …)` 转移云文档所有者（调用身份须为该云文档的所有者；`member_type` 缺省 openid，`doc_type` 缺省 docx、可覆盖 sheet/bitable/folder 等与 token 匹配的类型，`type` 与可选 `remove_old_owner`/`stay_put`/`old_owner_perm` 走查询串）。文档根块的 block_id 即 document_id，路径占位符 `DOCUMENT_ID`/`BLOCK_ID` 由 `sub_url` 替换 |
-| `wwmessager.py` | `MsgSender` / `BotMsgSender` / `AppMsgSender` | 机器人 webhook 发送（`Queue` 自限速每分钟 20 条）；应用消息按有无 `chatid` 走 `appchat/send`（群）或 `message/send`（`touser`/`toparty`/`totag` 缺省 `@all`）；媒体上传经 `_get_media_id` |
+| `wwmessager.py` | `MsgSender` / `BotMsgSender` / `AppMsgSender` | 机器人 webhook 发送（滑动窗口限速每分钟 20 条，限速器按 webhook_key 挂在 `Keys` 上共享，放行时间戳记在请求实际发出时刻）；应用消息按有无 `chatid` 走 `appchat/send`（群）或 `message/send`（`touser`/`toparty`/`totag` 缺省 `@all`）；媒体上传经 `_get_media_id` |
 | `wwcontact.py` | `Contact` | 通讯录（用户/部门/标签），用 `[ww] contact_sync_secret` 而非 `app_secret` 建 `CorpApi` |
 | `wwdoc.py` | `Doc` | 智能文档 / 表格 / 收集表端点 |
 

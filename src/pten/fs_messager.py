@@ -5,6 +5,7 @@ pten.fs_messager
 This module implements the Messager class for Feishu.
 """
 
+import configparser
 import json
 from pathlib import Path
 from typing import NoReturn, Optional
@@ -14,6 +15,20 @@ from .base_api import ValidationError
 from .fs_api import BOT_API_TYPE, CORP_API_TYPE, FsBotApi, FsCorpApi
 from .keys import Keys
 from .utils import brief_for_log
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".bmp", ".png", ".webp", ".gif", ".heic"}
+IMAGE_MAX_SIZE = 10 * 1024 * 1024
+
+
+def _is_image(image_path) -> bool:
+    """本地校验路径是否为可发送的图片：文件存在、后缀与大小符合飞书限制。"""
+    p_image = Path(image_path or "")
+    if not p_image.is_file():
+        return False
+    if p_image.suffix.lower() not in IMAGE_SUFFIXES:
+        return False
+    size = p_image.stat().st_size
+    return 0 < size <= IMAGE_MAX_SIZE
 
 
 class FsMsgSender:
@@ -37,6 +52,7 @@ class FsMsgSender:
             "taskcard_error": "任务卡片消息不合法",
             "create_chat_error": "群聊创建失败，人数不能低于2",
             "receive_id_error": "消息接收者(receive_id)不能为空",
+            "app_credential_error": "上传图片需要飞书应用凭证（[fs] app_id/app_secret），当前未配置",
         }
 
     def _validation_error(self, msg_key) -> NoReturn:
@@ -47,10 +63,10 @@ class FsMsgSender:
 
     def _get_media_id(self, media_type: str, p_media: Path):
         """
-        获取media id，微信要求文件先上传到其后端服务器，再获取相应media id
-        :param media_type:
-        :param p_media:
-        :return:
+        上传素材到飞书后端换取媒体 key（图片为 image_key），由各 sender 实现
+        :param media_type: 素材类型，如 image
+        :param p_media: 素材文件路径
+        :return: 素材 key
         """
         raise NotImplementedError
 
@@ -153,10 +169,22 @@ class FsMsgSender:
             ],
         }
 
+    @staticmethod
+    def _upload_message_image(api: FsCorpApi, p_image: Path) -> str:
+        """上传图片素材（image_type=message）返回 image_key，供各 sender 的 _get_media_id 共用"""
+        content = p_image.read_bytes()
+        files = {
+            "image_type": (None, "message"),
+            "image": (p_image.name, content),
+        }
+        logger.info(f"上传飞书消息图片: {p_image.name} ({len(content)} 字节)")
+        res = api.http_call(CORP_API_TYPE["IMAGE_UPLOAD"], {"files": files})
+        return res["data"]["image_key"]
+
 
 class FsBotMsgSender(FsMsgSender):
     """
-    飞书机器人，支持文本、卡片类型数据的发送
+    飞书机器人，支持文本、卡片、图片类型数据的发送
     """
 
     def __init__(
@@ -217,6 +245,30 @@ class FsBotMsgSender(FsMsgSender):
             self._validation_error("card_error")
         card = self._build_simple_card(title, content, template)
         return self._send(msg_type="interactive", data={"card": card})
+
+    def _get_corp_api(self) -> FsCorpApi:
+        """按需构造应用身份的 FsCorpApi：图片上传接口须以 tenant_access_token 鉴权，
+        webhook 凭证换不到 token；[fs] app_id/app_secret 未配置时抛 ValidationError，
+        不影响纯 webhook 用法。"""
+        try:
+            return FsCorpApi(keys=self.keys)
+        except (configparser.Error, FileNotFoundError):
+            self._validation_error("app_credential_error")
+
+    def _get_media_id(self, media_type: str, p_media: Path):
+        return self._upload_message_image(self._get_corp_api(), p_media)
+
+    def send_image(self, image_path):
+        """
+        发送图片消息：先以应用身份上传图片获取 image_key，再经 webhook 发送
+        :param image_path: 图片文件路径，大小不超过10MB，支持 JPEG/BMP/PNG/WEBP/GIF/HEIC
+        :return: 消息发送结果
+        图片上传接口参考 https://open.feishu.cn/document/server-docs/im-v1/image/create
+        """
+        if not _is_image(image_path):
+            self._validation_error("image_error")
+        image_key = self._get_media_id("image", Path(image_path))
+        return self._send(msg_type="image", data={"content": {"image_key": image_key}})
 
 
 class FsAppMsgSender(FsMsgSender):
@@ -307,6 +359,30 @@ class FsAppMsgSender(FsMsgSender):
         return self._send(
             msg_type="interactive",
             content=card,
+            receive_id=receive_id,
+            receive_id_type=receive_id_type,
+        )
+
+    def _get_media_id(self, media_type: str, p_media: Path):
+        return self._upload_message_image(self.api, p_media)
+
+    def send_image(self, image_path, receive_id=None, receive_id_type=None):
+        """
+        发送图片消息给用户或群聊：先上传图片获取 image_key，再按 image 类型发送
+        :param image_path: 图片文件路径，大小不超过10MB，支持 JPEG/BMP/PNG/WEBP/GIF/HEIC
+        :param receive_id: 消息接收者，缺省用 [fs] 配置的默认接收者
+        :param receive_id_type: 接收者 ID 类型，缺省 open_id（使用默认接收者时可用 [fs] 配置覆盖）
+        :return: 消息发送结果
+        图片上传接口参考 https://open.feishu.cn/document/server-docs/im-v1/image/create
+        """
+        if not _is_image(image_path):
+            self._validation_error("image_error")
+        if not (receive_id or self.default_receive_id):
+            self._validation_error("receive_id_error")
+        image_key = self._get_media_id("image", Path(image_path))
+        return self._send(
+            msg_type="image",
+            content={"image_key": image_key},
             receive_id=receive_id,
             receive_id_type=receive_id_type,
         )

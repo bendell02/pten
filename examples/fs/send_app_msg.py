@@ -35,3 +35,7 @@ if __name__ == "__main__":
         receive_id_type="open_id",
     )
     print(response)
+
+    # 图片消息（receive_id 用法同前）
+    response = app.send_image("path/to/image.png", receive_id=RECEIVE_ID)
+    print(response)

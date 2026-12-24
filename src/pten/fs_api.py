@@ -105,6 +105,7 @@ class FsBotApi(FsAbstractApi):
 CORP_API_TYPE = {
     "GET_TENANT_ACCESS_TOKEN": ["auth/v3/tenant_access_token/internal", "POST"],
     "MESSAGE_SEND": ["im/v1/messages?receive_id_type=RECEIVE_ID_TYPE", "POST"],
+    "IMAGE_UPLOAD": ["im/v1/images", "POST_FILE"],
     # —— 多维表格操作 ——
     "BITABLE_APP_CREATE": ["bitable/v1/apps", "POST"],
     "BITABLE_TABLE_LIST": ["bitable/v1/apps/APP_TOKEN/tables", "GET"],

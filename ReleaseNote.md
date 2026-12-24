@@ -2,6 +2,9 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.5.1 - 20261225
+1. feat: FsAppMsgSender和FsBotMsgSender实现send_image接口
+
 ## v0.5.0 - 20261224
 1. fix: 统一 sender API 的错误语义。本地校验失败统一抛 `ValidationError`
 

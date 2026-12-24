@@ -318,6 +318,19 @@ def test_fs_bot_send_card():
     assert_fs_response(response)
 
 
+def test_fs_bot_send_image(tmp_path):
+    if not use_real_keys:
+        pytest.skip("use_real_keys is False")
+
+    bot = _real_client_or_skip(FsBotMsgSender)
+    image_path = tmp_path / "pten_bot_test_image.png"
+    image_path.write_bytes(_box_png())
+
+    response = bot.send_image(image_path)
+    print(response)
+    assert_fs_response(response)
+
+
 def test_fs_bot_msg_sender_webhook_key():
     if not use_real_keys:
         pytest.skip("use_real_keys is False")
@@ -340,6 +353,19 @@ def test_fs_app_msg_sender():
 
     app = _real_client_or_skip(FsAppMsgSender)
     response = app.send_text("hello world from app")
+    print(response)
+    assert_fs_response(response)
+
+
+def test_fs_app_msg_sender_image(tmp_path):
+    if not use_real_keys:
+        pytest.skip("use_real_keys is False")
+
+    app = _real_client_or_skip(FsAppMsgSender)
+    image_path = tmp_path / "pten_test_image.png"
+    image_path.write_bytes(_box_png())
+
+    response = app.send_image(image_path)
     print(response)
     assert_fs_response(response)
 

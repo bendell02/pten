@@ -1,6 +1,7 @@
 """飞书机器人（webhook）发消息示例。
 
-运行前提：[fs] 配置 webhook_key，或构造时直接传入 webhook_key。
+运行前提：[fs] 配置 webhook_key，或构造时直接传入 webhook_key；
+        send_image 还需 [fs] 配置 app_id、app_secret。
 运行方式：python examples/fs/send_bot_msg.py
 """
 
@@ -23,4 +24,8 @@ if __name__ == "__main__":
     response = bot.send_card(
         title="构建通知", content="**build #123** 成功", template="green"
     )
+    print(response)
+
+    # 图片消息
+    response = bot.send_image("path/to/image.png")
     print(response)

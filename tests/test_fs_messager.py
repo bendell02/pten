@@ -1,5 +1,6 @@
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,8 @@ from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 from pten.keys import Keys
 
 from .conftest import assert_fs_response, create_fs_mock_response
+
+SAMPLE_IMAGE = Path(__file__).parent / "sample_data" / "sample_image.png"
 
 
 def test_bot_msg_sender(mocker):
@@ -33,6 +36,44 @@ def test_send_card(mocker):
     )
     print(response)
     assert_fs_response(response)
+
+
+def test_bot_send_image(mocker, fs_keys):
+    # 机器人发图片：应用身份上传（im/v1/images 取 image_key）→ webhook 发 msg_type=image；
+    # 冷路径依次 3 次 POST：tenant_access_token → 上传 → 发送
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_fake_key"}}
+    )
+
+    bot = FsBotMsgSender(keys=fs_keys)
+    response = bot.send_image(SAMPLE_IMAGE)
+
+    assert_fs_response(response)
+    assert mock_post.call_count == 3
+    upload_call = mock_post.call_args_list[1]
+    assert upload_call.args[0] == "https://open.feishu.cn/open-apis/im/v1/images"
+    assert upload_call.kwargs["files"]["image_type"] == (None, "message")
+    assert upload_call.kwargs["files"]["image"][0] == "sample_image.png"
+    send_call = mock_post.call_args_list[2]
+    assert send_call.args[0].endswith("/bot/v2/hook/" + bot.api.webhook_key)
+    body = json.loads(send_call.kwargs["data"])
+    assert body == {"msg_type": "image", "content": {"image_key": "img_fake_key"}}
+
+
+def test_bot_send_image_without_app_credential(mocker, tmp_path):
+    # 仅配 webhook_key（无 app_id/app_secret）：抛 ValidationError 且不发请求
+    ini = tmp_path / "keys_webhook_only.ini"
+    ini.write_text("[fs]\nwebhook_key=whk-only\n", encoding="utf-8")
+    keys = Keys(str(ini))
+
+    mock_post = mocker.patch("requests.post")
+    bot = FsBotMsgSender(keys=keys)
+    with pytest.raises(ValidationError) as exc:
+        bot.send_image(SAMPLE_IMAGE)
+
+    assert exc.value.errMsg == bot.errmsgs["app_credential_error"]
+    assert mock_post.call_count == 0
 
 
 def test_bot_msg_sender_webhook_key(mocker):
@@ -155,6 +196,43 @@ def test_app_msg_sender_no_receive_id(mocker, fs_keys_no_receiver):
     # 既没有传参也没有配置默认接收者：不发请求，直接抛 ValidationError
     with pytest.raises(ValidationError) as exc:
         app.send_text("hello world")
+    assert exc.value.errMsg == app.errmsgs["receive_id_error"]
+    assert mock_post.call_count == 0
+
+
+def test_app_send_image(mocker, fs_keys):
+    # 应用身份发图片：上传（im/v1/images 取 image_key）→ MESSAGE_SEND，content 为 JSON 字符串；
+    # 冷路径依次 3 次 POST：tenant_access_token → 上传 → 发送
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_fake_key"}}
+    )
+
+    app = FsAppMsgSender(keys=fs_keys)
+    response = app.send_image(SAMPLE_IMAGE, receive_id="ou_target")
+
+    assert_fs_response(response)
+    assert mock_post.call_count == 3
+    upload_call = mock_post.call_args_list[1]
+    assert upload_call.args[0] == "https://open.feishu.cn/open-apis/im/v1/images"
+    assert upload_call.kwargs["files"]["image_type"] == (None, "message")
+    assert upload_call.kwargs["files"]["image"][0] == "sample_image.png"
+    send_call = mock_post.call_args_list[2]
+    assert send_call.args[0].endswith("im/v1/messages?receive_id_type=open_id")
+    body = json.loads(send_call.kwargs["data"])
+    assert body["msg_type"] == "image"
+    assert body["receive_id"] == "ou_target"
+    assert json.loads(body["content"]) == {"image_key": "img_fake_key"}
+
+
+def test_app_send_image_no_receive_id(mocker, fs_keys_no_receiver):
+    # 既没有传参也没有配置默认接收者：抛 ValidationError 且不发任何请求（含上传）
+    mock_post = mocker.patch("requests.post")
+
+    app = FsAppMsgSender(keys=fs_keys_no_receiver)
+    with pytest.raises(ValidationError) as exc:
+        app.send_image(SAMPLE_IMAGE)
+
     assert exc.value.errMsg == app.errmsgs["receive_id_error"]
     assert mock_post.call_count == 0
 

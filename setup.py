@@ -24,7 +24,7 @@ with open("README.md", "r", "utf-8") as f:
 
 setup(
     name="pten",
-    version="0.5.1",
+    version="0.5.2",
     description="A tool to use WeWork(企业微信) and feishu(飞书) API quickly and easily",
     long_description=readme,
     long_description_content_type="text/markdown",
@@ -33,7 +33,8 @@ setup(
     url="https://github.com/bendell02/pten",
     packages=find_packages(where="src"),
     package_dir={"": "src"},
-    python_requires=">=3.11",
+    # 3.10 上 pip 按依赖的 requires-python 自动解析到 typesafe-sdk 0.7.5 / httpx2 2.14.x，3.11+ 取最新，接口一致
+    python_requires=">=3.10",
     install_requires=requires,
     extras_require={
         # ai_gateway 服务端依赖；客户端只需 requests + wwcrypt（已在 install_requires）

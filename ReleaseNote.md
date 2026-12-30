@@ -2,6 +2,9 @@
 本文件记录 pten 各版本的变更情况。
 
 
+## v0.5.2 - 20261230
+1. fix: Python 最低版本回调至 3.10，3.10 上 pip 自动解析 typesafe-sdk 0.7.5 / httpx2 2.14.x（接口与新版一致）；3.11+ 取最新
+
 ## v0.5.1 - 20261225
 1. feat: FsAppMsgSender和FsBotMsgSender实现send_image接口
 

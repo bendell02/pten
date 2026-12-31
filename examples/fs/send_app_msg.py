@@ -22,7 +22,7 @@ if __name__ == "__main__":
     print(response)
 
     # 方式二：不传 receive_id，回退 [fs] 配置的默认接收者
-    # （receive_id + 可选 receive_id_type；两者都未配置时返回错误 dict，不发起请求）
+    # （receive_id + 可选 receive_id_type；缺少接收者时抛 ValidationError，不发起请求）
     response = app.send_text("发给默认接收者")
     print(response)
 
@@ -33,6 +33,20 @@ if __name__ == "__main__":
         template="green",
         receive_id=RECEIVE_ID,
         receive_id_type="open_id",
+    )
+    print(response)
+
+    # 富文本消息：也可以直接传飞书段落列表，图片会追加到最后一段之后
+    response = app.send_post(
+        title="相机截图",
+        content=[
+            [
+                {"tag": "text", "text": "相机 0 "},
+                {"tag": "a", "text": "查看详情", "href": "https://example.com"},
+            ]
+        ],
+        image_path="path/to/image.png",
+        receive_id=RECEIVE_ID,
     )
     print(response)
 

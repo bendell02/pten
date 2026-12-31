@@ -35,7 +35,7 @@ The webhook key input is masked like a password and pre-filled with the bot key 
 ### 2.1 Configuring the Configuration File
 The configuration file is resolved by priority: an explicit `keys_filepath` argument → the `PTEN_KEYS_FILE` environment variable → `pten_keys.ini` in the current directory → `~/.pten/pten_keys.ini` in the user home directory (a missing explicit path or env-var path is an error, with no fallback). The token cache (`pten_token.json`) is stored next to the resolved configuration file.
 For the complete content of the configuration file, refer to [Configuration File](#configuration-file). Not all fields need to be set; configure them as needed.  
-For example, if you only use the WeChat Work bot, you only need to configure the `webhook_key` field under the `ww` section; if you only use the Feishu bot, you only need to configure the `webhook_key` field under the `fs` section.
+For example, if you only use the WeChat Work bot, you only need to configure the `webhook_key` field under the `ww` section; a Feishu bot needs only `webhook_key` under `[fs]` for text. Uploading local images also requires `app_id` and `app_secret`.
 ```ini
 [ww]
 webhook_key=7ande764-52a4-43d7-a252-05e8abcdb863
@@ -79,7 +79,7 @@ response = bot.send_text("hello world")
 response = bot.send_card(title="Build Notice", content="**build #123** succeeded", template="green")
 ```
 
-The Feishu bot currently only supports webhook mode and can send text and card messages. See section 4.7 for more details.
+Feishu bots and apps support text, rich text, cards and images. See section 4.7 for details.
 
 ## 3. Configuration File
 
@@ -409,12 +409,14 @@ corp_jsapi_ticket = api.get_corp_jsapi_ticket()
 app_jsapi_ticket = api.get_app_jsapi_ticket()
 ```
 
-### 4.7 fs_messager Module : Sending Feishu Bot Messages
+### 4.7 fs_messager Module : Sending Feishu Messages
 
-A messaging module for Feishu custom bots (webhook). It mirrors the structure of `wwmessager`, but currently supports only the webhook approach and can send text messages and card messages. A successful response is indicated by `code == 0` and `msg == "success"`.
+`FsBotMsgSender` posts to a group via webhook. `FsAppMsgSender` sends to a user or group as an app. Both support `send_post(title="", content="", image_path=None)`. The app also accepts `receive_id` and `receive_id_type`, which default to the recipient configured under `[fs]`.
+
+Pass plain text or a list of Feishu paragraphs such as `[[{"tag": "text", "text": "Hello"}]]` as `content`. If you supply `image_path`, pten uploads the local image (up to 10 MB) with `app_id` and `app_secret` from `[fs]`, appends the image as the last paragraph and sends one message.
 
 ```python
-from pten.fs_messager import FsBotMsgSender
+from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 
 bot = FsBotMsgSender()  # Defaults to pten_keys.ini, reads the webhook_key under [fs]
 
@@ -423,6 +425,10 @@ response = bot.send_text("hello world")
 
 # Send a card message (interactive). template is the header color theme, default blue; options include red/orange/yellow/green/indigo/grey
 response = bot.send_card(title="Build Notice", content="**build #123** passed", template="green")
+
+# Choose either the bot or the app
+response = bot.send_post(title="Snapshot", content="Camera 0", image_path="snapshot.png")
+# response = FsAppMsgSender().send_post(content="Camera 0", image_path="snapshot.png", receive_id="ou_xxx")
 ```
 
 To call the low-level Feishu endpoints directly, use the `fs_api` module, the same way as `wwapi`:

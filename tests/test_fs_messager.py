@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from pten.base_api import ValidationError
+from pten.base_api import ApiException, ValidationError
 from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 from pten.keys import Keys
 
@@ -36,6 +36,149 @@ def test_send_card(mocker):
     )
     print(response)
     assert_fs_response(response)
+
+
+@pytest.mark.parametrize("sender_cls", [FsBotMsgSender, FsAppMsgSender])
+def test_send_post_with_image(mocker, fs_keys, sender_cls):
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_snapshot"}}
+    )
+    sender = sender_cls(keys=fs_keys)
+    is_bot = sender_cls is FsBotMsgSender
+    receiver = (
+        {} if is_bot else {"receive_id": "oc_group", "receive_id_type": "chat_id"}
+    )
+    response = sender.send_post(
+        title="相机截图", content="相机 0", image_path=SAMPLE_IMAGE, **receiver
+    )
+    assert_fs_response(response)
+
+    # 获取 token、上传图片、发一条消息。
+    token, upload, send = mock_post.call_args_list
+    assert "tenant_access_token" in token.args[0]
+    assert upload.args[0].endswith("/im/v1/images")
+    assert upload.kwargs["files"]["image"][0] == SAMPLE_IMAGE.name
+    body = json.loads(send.kwargs["data"])
+    post = {
+        "zh_cn": {
+            "title": "相机截图",
+            "content": [
+                [{"tag": "text", "text": "相机 0"}],
+                [{"tag": "img", "image_key": "img_snapshot"}],
+            ],
+        }
+    }
+    assert body["msg_type"] == "post"
+    if is_bot:
+        assert send.args[0].endswith("/bot/v2/hook/" + sender.api.webhook_key)
+        assert body["content"] == {"post": post}
+    else:
+        assert send.args[0].endswith("/im/v1/messages?receive_id_type=chat_id")
+        assert body["receive_id"] == "oc_group"
+        assert json.loads(body["content"]) == post
+
+
+def test_bot_send_post_webhook_only(mocker, tmp_path):
+    ini = tmp_path / "webhook.ini"
+    ini.write_text("[fs]\nwebhook_key=whk-only\n", encoding="utf-8")
+    bot = FsBotMsgSender(str(ini))
+    mock_post = mocker.patch("requests.post")
+    mock_post.return_value.json.return_value = {"code": 0, "msg": "success"}
+    wait = mocker.patch.object(bot.rate_limiter, "wait")
+    paragraphs = [
+        [
+            {"tag": "text", "text": "查看"},
+            {"tag": "a", "text": "详情", "href": "https://example.com"},
+        ]
+    ]
+    assert_fs_response(bot.send_post(content=paragraphs))
+    wait.assert_called_once()
+    mock_post.assert_called_once()
+    body = json.loads(mock_post.call_args.kwargs["data"])
+    assert body["content"]["post"] == {"zh_cn": {"content": paragraphs}}
+
+    with pytest.raises(ValidationError, match="app_id"):
+        bot.send_post(content=paragraphs, image_path=SAMPLE_IMAGE)
+    mock_post.assert_called_once()
+
+
+def test_app_send_post_default_receiver_and_reusable_content(mocker, fs_keys):
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_x"}}
+    )
+    app = FsAppMsgSender(keys=fs_keys)
+    paragraphs = [[{"tag": "text", "text": "正文"}]]
+    assert_fs_response(app.send_post(content=paragraphs, image_path=str(SAMPLE_IMAGE)))
+    body = json.loads(mock_post.call_args.kwargs["data"])
+    assert body["receive_id"] == fs_keys.get_fs_receive_id()
+    assert paragraphs == [[{"tag": "text", "text": "正文"}]]
+    assert json.loads(body["content"])["zh_cn"]["content"] == [
+        *paragraphs,
+        [{"tag": "img", "image_key": "img_x"}],
+    ]
+
+
+@pytest.mark.parametrize(
+    "content", ["", "  ", None, [], [[]], ["text"], [[{}]], [[{"tag": 1}]]]
+)
+def test_send_post_invalid_content(mocker, fs_keys, content):
+    mock_post = mocker.patch("requests.post")
+    bot = FsBotMsgSender(keys=fs_keys)
+    with pytest.raises(ValidationError, match="富文本"):
+        bot.send_post(title="标题", content=content)
+    mock_post.assert_not_called()
+
+
+def test_send_post_validates_before_upload(
+    mocker, fs_keys, fs_keys_no_receiver, tmp_path
+):
+    mock_post = mocker.patch("requests.post")
+    with pytest.raises(ValidationError, match="receive_id"):
+        FsAppMsgSender(keys=fs_keys_no_receiver).send_post(
+            content="正文", image_path=SAMPLE_IMAGE
+        )
+    with pytest.raises(ValidationError, match="图片"):
+        FsBotMsgSender(keys=fs_keys).send_post(
+            content="正文", image_path=tmp_path / "missing.png"
+        )
+    mock_post.assert_not_called()
+
+
+def test_invalid_post_node_prevents_upload(mocker, fs_keys):
+    mock_post = mocker.patch("requests.post")
+    bot = FsBotMsgSender(keys=fs_keys)
+    with pytest.raises(ValidationError, match="富文本"):
+        bot.send_post(
+            content=[[{"tag": "text", "text": object()}]], image_path=SAMPLE_IMAGE
+        )
+    mock_post.assert_not_called()
+
+
+def test_send_post_none_as_empty(mocker, fs_keys):
+    """None 的 title/content 与缺省 "" 等价：可发送图片单段 post，body 不含 title。"""
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_only"}}
+    )
+    bot = FsBotMsgSender(keys=fs_keys)
+    assert_fs_response(
+        bot.send_post(title=None, content=None, image_path=SAMPLE_IMAGE)
+    )
+    body = json.loads(mock_post.call_args.kwargs["data"])
+    assert body["content"]["post"] == {
+        "zh_cn": {"content": [[{"tag": "img", "image_key": "img_only"}]]}
+    }
+
+
+def test_send_post_upload_error_stops_send(mocker, fs_keys):
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response({"code": 400, "msg": "上传失败"})
+    with pytest.raises(ApiException, match="上传失败"):
+        FsBotMsgSender(keys=fs_keys).send_post(content="正文", image_path=SAMPLE_IMAGE)
+    assert mock_post.call_count == 2
+    assert mock_post.call_args.args[0].endswith("/im/v1/images")
 
 
 def test_bot_send_image(mocker, fs_keys):

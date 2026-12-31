@@ -331,6 +331,23 @@ def test_fs_bot_send_image(tmp_path):
     assert_fs_response(response)
 
 
+def test_fs_bot_send_post(tmp_path):
+    """通过飞书群机器人发送一条包含标题、文字和本地图片的富文本消息。"""
+    if not use_real_keys:
+        pytest.skip("use_real_keys is False")
+
+    bot = _real_client_or_skip(FsBotMsgSender)
+    image_path = tmp_path / "pten_bot_post.png"
+    image_path.write_bytes(_box_png())
+
+    response = bot.send_post(
+        title="pten 飞书富文本测试",
+        content="这段文字和下方的测试图片应显示在同一条消息中。",
+        image_path=image_path,
+    )
+    assert_fs_response(response)
+
+
 def test_fs_bot_msg_sender_webhook_key():
     if not use_real_keys:
         pytest.skip("use_real_keys is False")

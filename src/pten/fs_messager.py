@@ -40,6 +40,7 @@ class FsMsgSender:
         self.keys = keys if keys else Keys(keys_filepath)
         self.errmsgs = {
             "image_error": "图片文件不合法",
+            "post_error": "富文本消息内容不合法",
             "text_error": "文本消息不合法",
             "news_error": "图文消息内容不合法",
             "markdown_error": "markdown内容不合法",
@@ -90,6 +91,10 @@ class FsMsgSender:
         send text message
         :return:
         """
+        raise NotImplementedError
+
+    def send_post(self, *args, **kwargs):
+        """发送富文本消息。"""
         raise NotImplementedError
 
     def send_markdown(self, *args, **kwargs):
@@ -156,6 +161,47 @@ class FsMsgSender:
         """
         raise NotImplementedError
 
+    def _post_paragraphs(self, content):
+        """规范化正文，在上传本地图片前校验原生段落的结构和可序列化性。"""
+        if isinstance(content, str):
+            return [[{"tag": "text", "text": content}]] if content.strip() else []
+        if not isinstance(content, list) or not content:
+            self._validation_error("post_error")
+        for row in content:
+            if not isinstance(row, list) or not row:
+                self._validation_error("post_error")
+            for node in row:
+                tag = node.get("tag") if isinstance(node, dict) else None
+                if not isinstance(tag, str) or not tag.strip():
+                    self._validation_error("post_error")
+        try:
+            json.dumps(content, allow_nan=False)
+        except (TypeError, ValueError):
+            self._validation_error("post_error")
+        # 附加本地图片时不改变调用方的段落列表。
+        return content.copy()
+
+    def _build_post(self, title, content, image_path):
+        """构造机器人和应用共用的富文本消息体。"""
+        # None 与缺省的 "" 语义一致：没有文字段落。
+        title = "" if title is None else title
+        content = "" if content is None else content
+        if not isinstance(title, str):
+            self._validation_error("post_error")
+        paragraphs = self._post_paragraphs(content)
+        if image_path is not None:
+            if not isinstance(image_path, (str, Path)) or not _is_image(image_path):
+                self._validation_error("image_error")
+            image_key = self._get_media_id("image", Path(image_path))
+            paragraphs.append([{"tag": "img", "image_key": image_key}])
+        if not paragraphs:
+            self._validation_error("post_error")
+
+        body = {"content": paragraphs}
+        if title:
+            body["title"] = title
+        return {"zh_cn": body}
+
     @staticmethod
     def _build_simple_card(title, content, template="blue"):
         """构造一个带标题和正文的简单卡片，供各 sender 的 send_card 共用"""
@@ -184,7 +230,7 @@ class FsMsgSender:
 
 class FsBotMsgSender(FsMsgSender):
     """
-    飞书机器人，支持文本、卡片、图片类型数据的发送
+    飞书机器人，支持文本、富文本、卡片和图片消息
     """
 
     def __init__(
@@ -231,6 +277,18 @@ class FsBotMsgSender(FsMsgSender):
             }
         }
         return self._send(msg_type="text", data=data)
+
+    def send_post(self, title="", content="", image_path=None):
+        """通过 webhook 发送一条富文本消息（post）。
+
+        :param title: 可选标题
+        :param content: 纯文本或飞书原生二维段落列表，如 [[{"tag": "text", "text": "你好"}]]
+        :param image_path: 可选本地图片路径，上传后另起一段，需 [fs] app_id/app_secret
+        :return: 消息发送结果
+        参考 https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot
+        """
+        post = self._build_post(title, content, image_path)
+        return self._send(msg_type="post", data={"content": {"post": post}})
 
     def send_card(self, title, content, template="blue"):
         """
@@ -331,6 +389,35 @@ class FsAppMsgSender(FsMsgSender):
         return self._send(
             msg_type="text",
             content={"text": content},
+            receive_id=receive_id,
+            receive_id_type=receive_id_type,
+        )
+
+    def send_post(
+        self,
+        title="",
+        content="",
+        image_path=None,
+        receive_id=None,
+        receive_id_type=None,
+    ):
+        """向用户或群聊发送一条富文本消息（post）。
+
+        :param title: 可选标题
+        :param content: 纯文本或飞书原生二维段落列表，如 [[{"tag": "text", "text": "你好"}]]
+        :param image_path: 可选本地图片路径，上传后另起一段
+        :param receive_id: 接收者 ID，缺省使用 [fs] 配置的默认接收者
+        :param receive_id_type: 接收者 ID 类型，如 open_id、chat_id
+        :return: 消息发送结果
+        参考 https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json
+        """
+        # 先检查接收者，避免无效发送也上传图片。
+        if not (receive_id or self.default_receive_id):
+            self._validation_error("receive_id_error")
+        post = self._build_post(title, content, image_path)
+        return self._send(
+            msg_type="post",
+            content=post,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
         )

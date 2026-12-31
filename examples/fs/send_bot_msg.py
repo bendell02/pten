@@ -1,7 +1,7 @@
 """飞书机器人（webhook）发消息示例。
 
 运行前提：[fs] 配置 webhook_key，或构造时直接传入 webhook_key；
-        send_image 还需 [fs] 配置 app_id、app_secret。
+        send_image 和带本地图片的 send_post 还需 [fs] 配置 app_id、app_secret。
 运行方式：python examples/fs/send_bot_msg.py
 """
 
@@ -12,7 +12,7 @@ if __name__ == "__main__":
     # PTEN_KEYS_FILE 环境变量 → ./pten_keys.ini → ~/.pten/pten_keys.ini
     bot = FsBotMsgSender()
 
-    # 机器人只需要 webhook_key，也可直接传入，无需配置文件：
+    # 不发本地图片时（文本/富文本/卡片）可直接传入 webhook_key：
     # bot = FsBotMsgSender(webhook_key="your-webhook-key")
 
     # 文本消息
@@ -23,6 +23,12 @@ if __name__ == "__main__":
     # 可选 red/orange/yellow/green/indigo/grey 等，content 支持 lark_md 语法
     response = bot.send_card(
         title="构建通知", content="**build #123** 成功", template="green"
+    )
+    print(response)
+
+    # 富文本消息：文字和本地图片显示在同一条消息里
+    response = bot.send_post(
+        title="相机截图", content="相机 0", image_path="path/to/image.png"
     )
     print(response)
 

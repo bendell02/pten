@@ -3,7 +3,28 @@ import time
 
 import pytest
 
-from pten.utils import RateLimiter, brief_for_log, brief_text, mask_args, mask_url
+from pten.utils import (
+    RateLimiter,
+    brief_for_log,
+    brief_text,
+    is_valid_image,
+    mask_args,
+    mask_url,
+)
+
+
+@pytest.mark.parametrize(
+    "size, valid", [(5, False), (6, True), (10, True), (11, False)]
+)
+def test_image_size_limits(tmp_path, size, valid):
+    data = b"\xff\xd8\xff".ljust(size, b"\0")
+    path = tmp_path / "Photo.JPG"
+    path.write_bytes(data)
+    for source in (path, data):
+        assert (
+            is_valid_image(source, path_suffixes={".jpg"}, min_size=6, max_size=10)
+            is valid
+        )
 
 
 def test_brief_for_log_keeps_text_content():

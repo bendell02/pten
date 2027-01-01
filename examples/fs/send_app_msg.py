@@ -5,6 +5,8 @@
 运行方式：python examples/fs/send_app_msg.py
 """
 
+from pathlib import Path
+
 from pten.fs_messager import FsAppMsgSender
 
 # 换成你的接收者 ID：open_id（ou_ 开头）/ user_id / union_id / email / 群聊 chat_id
@@ -36,6 +38,9 @@ if __name__ == "__main__":
     )
     print(response)
 
+    # image_path 可传文件路径或已编码的 JPEG/PNG 字节，任选一种
+    image_path = Path("path/to/image.png")
+
     # 富文本消息：也可以直接传飞书段落列表，图片会追加到最后一段之后
     response = app.send_post(
         title="相机截图",
@@ -45,11 +50,12 @@ if __name__ == "__main__":
                 {"tag": "a", "text": "查看详情", "href": "https://example.com"},
             ]
         ],
-        image_path="path/to/image.png",
+        image_path=image_path,
         receive_id=RECEIVE_ID,
     )
     print(response)
 
     # 图片消息（receive_id 用法同前）
-    response = app.send_image("path/to/image.png", receive_id=RECEIVE_ID)
+    response = app.send_image(image_path, receive_id=RECEIVE_ID)
+    # response = app.send_image(image_path.read_bytes(), receive_id=RECEIVE_ID)
     print(response)

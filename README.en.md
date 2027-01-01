@@ -35,7 +35,7 @@ The webhook key input is masked like a password and pre-filled with the bot key 
 ### 2.1 Configuring the Configuration File
 The configuration file is resolved by priority: an explicit `keys_filepath` argument → the `PTEN_KEYS_FILE` environment variable → `pten_keys.ini` in the current directory → `~/.pten/pten_keys.ini` in the user home directory (a missing explicit path or env-var path is an error, with no fallback). The token cache (`pten_token.json`) is stored next to the resolved configuration file.
 For the complete content of the configuration file, refer to [Configuration File](#configuration-file). Not all fields need to be set; configure them as needed.  
-For example, if you only use the WeChat Work bot, you only need to configure the `webhook_key` field under the `ww` section; a Feishu bot needs only `webhook_key` under `[fs]` for text. Uploading local images also requires `app_id` and `app_secret`.
+A WeChat Work bot only needs `webhook_key` under `[ww]`. A Feishu bot only needs `webhook_key` under `[fs]` for text. Uploading images to Feishu also requires `app_id` and `app_secret`.
 ```ini
 [ww]
 webhook_key=7ande764-52a4-43d7-a252-05e8abcdb863
@@ -45,7 +45,12 @@ webhook_key=cb46342e-4ecb-436c-b91d-6abcabc8c033e
 ```
 
 ### 2.2 WeChat Work Bot
+
+For both WeChat Work bots and apps, `send_image()` accepts a file path or encoded JPEG/PNG data (`bytes`) in `image_path`. The image size limit is 2 MB. For byte input, pten checks only the file signature and size. It does not verify that the image can be fully decoded.
+
 ```python
+from pathlib import Path
+
 from pten.wwmessager import BotMsgSender
 
 bot = BotMsgSender() # Defaults to using the pten_keys.ini configuration file
@@ -58,9 +63,10 @@ response = bot.send_text("hello world")
 markdown_content = '<font color="info">Hello world</font>'
 response = bot.send_markdown(markdown_content)
 
-# Sending an image message
-image_path = "sample_image.png"
-response = bot.send_image(image_path)
+# Choose either a path or encoded image bytes
+image_path = Path("sample_image.png")
+response = bot.send_image(image_path=image_path)
+# response = bot.send_image(image_path=image_path.read_bytes())
 
 # You can also send voice messages, news messages, file messages, etc.
 ```
@@ -413,9 +419,13 @@ app_jsapi_ticket = api.get_app_jsapi_ticket()
 
 `FsBotMsgSender` posts to a group via webhook. `FsAppMsgSender` sends to a user or group as an app. Both support `send_post(title="", content="", image_path=None)`. The app also accepts `receive_id` and `receive_id_type`, which default to the recipient configured under `[fs]`.
 
-Pass plain text or a list of Feishu paragraphs such as `[[{"tag": "text", "text": "Hello"}]]` as `content`. If you supply `image_path`, pten uploads the local image (up to 10 MB) with `app_id` and `app_secret` from `[fs]`, appends the image as the last paragraph and sends one message.
+Pass plain text or a list of Feishu paragraphs such as `[[{"tag": "text", "text": "Hello"}]]` as `content`. If you supply an image, `send_post()` appends it as the last paragraph and sends a single message.
+
+For both Feishu bots and apps, `send_image()` and `send_post()` accept a file path or encoded JPEG/PNG data (`bytes`) in `image_path`. The image size limit is 10 MB. Both input types require `app_id` and `app_secret` under `[fs]` for the upload. For byte input, pten checks only the file signature and size. It does not verify that the image can be fully decoded.
 
 ```python
+from pathlib import Path
+
 from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 
 bot = FsBotMsgSender()  # Defaults to pten_keys.ini, reads the webhook_key under [fs]
@@ -427,7 +437,8 @@ response = bot.send_text("hello world")
 response = bot.send_card(title="Build Notice", content="**build #123** passed", template="green")
 
 # Choose either the bot or the app
-response = bot.send_post(title="Snapshot", content="Camera 0", image_path="snapshot.png")
+image_bytes = Path("snapshot.png").read_bytes()
+response = bot.send_post(title="Snapshot", content="Camera 0", image_path=image_bytes)
 # response = FsAppMsgSender().send_post(content="Camera 0", image_path="snapshot.png", receive_id="ou_xxx")
 ```
 

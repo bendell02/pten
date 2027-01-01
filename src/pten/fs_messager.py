@@ -7,6 +7,7 @@ This module implements the Messager class for Feishu.
 
 import configparser
 import json
+from os import PathLike
 from pathlib import Path
 from typing import NoReturn, Optional
 
@@ -14,21 +15,16 @@ from . import logger
 from .base_api import ValidationError
 from .fs_api import BOT_API_TYPE, CORP_API_TYPE, FsBotApi, FsCorpApi
 from .keys import Keys
-from .utils import brief_for_log
+from .utils import brief_for_log, image_bytes_filename, is_valid_image
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".bmp", ".png", ".webp", ".gif", ".heic"}
 IMAGE_MAX_SIZE = 10 * 1024 * 1024
 
 
-def _is_image(image_path) -> bool:
-    """本地校验路径是否为可发送的图片：文件存在、后缀与大小符合飞书限制。"""
-    p_image = Path(image_path or "")
-    if not p_image.is_file():
-        return False
-    if p_image.suffix.lower() not in IMAGE_SUFFIXES:
-        return False
-    size = p_image.stat().st_size
-    return 0 < size <= IMAGE_MAX_SIZE
+def _is_image(image_path: str | PathLike[str] | bytes) -> bool:
+    return is_valid_image(
+        image_path, path_suffixes=IMAGE_SUFFIXES, max_size=IMAGE_MAX_SIZE
+    )
 
 
 class FsMsgSender:
@@ -62,11 +58,11 @@ class FsMsgSender:
         logger.error(msg)
         raise ValidationError(msg)
 
-    def _get_media_id(self, media_type: str, p_media: Path):
+    def _get_media_id(self, media_type: str, p_media: str | PathLike[str] | bytes):
         """
         上传素材到飞书后端换取媒体 key（图片为 image_key），由各 sender 实现
         :param media_type: 素材类型，如 image
-        :param p_media: 素材文件路径
+        :param p_media: 素材文件路径或图片字节
         :return: 素材 key
         """
         raise NotImplementedError
@@ -181,7 +177,9 @@ class FsMsgSender:
         # 附加本地图片时不改变调用方的段落列表。
         return content.copy()
 
-    def _build_post(self, title, content, image_path):
+    def _build_post(
+        self, title, content, image_path: str | PathLike[str] | bytes | None
+    ):
         """构造机器人和应用共用的富文本消息体。"""
         # None 与缺省的 "" 语义一致：没有文字段落。
         title = "" if title is None else title
@@ -190,9 +188,9 @@ class FsMsgSender:
             self._validation_error("post_error")
         paragraphs = self._post_paragraphs(content)
         if image_path is not None:
-            if not isinstance(image_path, (str, Path)) or not _is_image(image_path):
+            if not _is_image(image_path):
                 self._validation_error("image_error")
-            image_key = self._get_media_id("image", Path(image_path))
+            image_key = self._get_media_id("image", image_path)
             paragraphs.append([{"tag": "img", "image_key": image_key}])
         if not paragraphs:
             self._validation_error("post_error")
@@ -216,14 +214,20 @@ class FsMsgSender:
         }
 
     @staticmethod
-    def _upload_message_image(api: FsCorpApi, p_image: Path) -> str:
+    def _upload_message_image(
+        api: FsCorpApi, p_image: str | PathLike[str] | bytes
+    ) -> str:
         """上传图片素材（image_type=message）返回 image_key，供各 sender 的 _get_media_id 共用"""
-        content = p_image.read_bytes()
+        if isinstance(p_image, bytes):
+            name, content = image_bytes_filename(p_image), p_image
+        else:
+            path = Path(p_image)
+            name, content = path.name, path.read_bytes()
         files = {
             "image_type": (None, "message"),
-            "image": (p_image.name, content),
+            "image": (name, content),
         }
-        logger.info(f"上传飞书消息图片: {p_image.name} ({len(content)} 字节)")
+        logger.info(f"上传飞书消息图片: {name} ({len(content)} 字节)")
         res = api.http_call(CORP_API_TYPE["IMAGE_UPLOAD"], {"files": files})
         return res["data"]["image_key"]
 
@@ -278,12 +282,17 @@ class FsBotMsgSender(FsMsgSender):
         }
         return self._send(msg_type="text", data=data)
 
-    def send_post(self, title="", content="", image_path=None):
+    def send_post(
+        self,
+        title="",
+        content="",
+        image_path: str | PathLike[str] | bytes | None = None,
+    ):
         """通过 webhook 发送一条富文本消息（post）。
 
         :param title: 可选标题
         :param content: 纯文本或飞书原生二维段落列表，如 [[{"tag": "text", "text": "你好"}]]
-        :param image_path: 可选本地图片路径，上传后另起一段，需 [fs] app_id/app_secret
+        :param image_path: 可选图片路径或 JPEG/PNG 字节，上传后另起一段，需 [fs] app_id/app_secret
         :return: 消息发送结果
         参考 https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot
         """
@@ -313,19 +322,19 @@ class FsBotMsgSender(FsMsgSender):
         except (configparser.Error, FileNotFoundError):
             self._validation_error("app_credential_error")
 
-    def _get_media_id(self, media_type: str, p_media: Path):
+    def _get_media_id(self, media_type: str, p_media: str | PathLike[str] | bytes):
         return self._upload_message_image(self._get_corp_api(), p_media)
 
-    def send_image(self, image_path):
+    def send_image(self, image_path: str | PathLike[str] | bytes):
         """
         发送图片消息：先以应用身份上传图片获取 image_key，再经 webhook 发送
-        :param image_path: 图片文件路径，大小不超过10MB，支持 JPEG/BMP/PNG/WEBP/GIF/HEIC
+        :param image_path: 图片路径（JPEG/BMP/PNG/WEBP/GIF/HEIC）或 JPEG/PNG 字节，≤10MB
         :return: 消息发送结果
         图片上传接口参考 https://open.feishu.cn/document/server-docs/im-v1/image/create
         """
         if not _is_image(image_path):
             self._validation_error("image_error")
-        image_key = self._get_media_id("image", Path(image_path))
+        image_key = self._get_media_id("image", image_path)
         return self._send(msg_type="image", data={"content": {"image_key": image_key}})
 
 
@@ -397,7 +406,7 @@ class FsAppMsgSender(FsMsgSender):
         self,
         title="",
         content="",
-        image_path=None,
+        image_path: str | PathLike[str] | bytes | None = None,
         receive_id=None,
         receive_id_type=None,
     ):
@@ -405,7 +414,7 @@ class FsAppMsgSender(FsMsgSender):
 
         :param title: 可选标题
         :param content: 纯文本或飞书原生二维段落列表，如 [[{"tag": "text", "text": "你好"}]]
-        :param image_path: 可选本地图片路径，上传后另起一段
+        :param image_path: 可选图片路径或 JPEG/PNG 字节，上传后另起一段
         :param receive_id: 接收者 ID，缺省使用 [fs] 配置的默认接收者
         :param receive_id_type: 接收者 ID 类型，如 open_id、chat_id
         :return: 消息发送结果
@@ -450,13 +459,18 @@ class FsAppMsgSender(FsMsgSender):
             receive_id_type=receive_id_type,
         )
 
-    def _get_media_id(self, media_type: str, p_media: Path):
+    def _get_media_id(self, media_type: str, p_media: str | PathLike[str] | bytes):
         return self._upload_message_image(self.api, p_media)
 
-    def send_image(self, image_path, receive_id=None, receive_id_type=None):
+    def send_image(
+        self,
+        image_path: str | PathLike[str] | bytes,
+        receive_id=None,
+        receive_id_type=None,
+    ):
         """
         发送图片消息给用户或群聊：先上传图片获取 image_key，再按 image 类型发送
-        :param image_path: 图片文件路径，大小不超过10MB，支持 JPEG/BMP/PNG/WEBP/GIF/HEIC
+        :param image_path: 图片路径（JPEG/BMP/PNG/WEBP/GIF/HEIC）或 JPEG/PNG 字节，≤10MB
         :param receive_id: 消息接收者，缺省用 [fs] 配置的默认接收者
         :param receive_id_type: 接收者 ID 类型，缺省 open_id（使用默认接收者时可用 [fs] 配置覆盖）
         :return: 消息发送结果
@@ -466,7 +480,7 @@ class FsAppMsgSender(FsMsgSender):
             self._validation_error("image_error")
         if not (receive_id or self.default_receive_id):
             self._validation_error("receive_id_error")
-        image_key = self._get_media_id("image", Path(image_path))
+        image_key = self._get_media_id("image", image_path)
         return self._send(
             msg_type="image",
             content={"image_key": image_key},

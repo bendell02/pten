@@ -1,12 +1,14 @@
+import base64
 import json
 import logging
+from hashlib import md5
 from pathlib import Path
 
 import pytest
 
 from pten.base_api import ValidationError
 from pten.keys import Keys
-from pten.wwmessager import AppMsgSender, BotMsgSender
+from pten.wwmessager import AppMsgSender, BotMsgSender, is_image
 
 from .conftest import assert_ww_response
 
@@ -43,6 +45,56 @@ def test_bot_msg_sender(mocker):
     file_path = str(current_dir) + "/sample_data/sample_file.txt"
     response = bot.send_file(file_path)
     assert_ww_response(response)
+
+
+def test_bot_image_bytes(mocker):
+    post = mocker.patch("requests.post")
+    post.return_value.json.return_value = {"errcode": 0, "errmsg": "ok"}
+    image = (Path(__file__).parent / "sample_data" / "sample_image.png").read_bytes()
+    BotMsgSender("pten_keys_example.ini").send_image(image)
+    post.assert_called_once()
+    body = json.loads(post.call_args.kwargs["data"])
+    assert base64.b64decode(body["image"]["base64"]) == image
+    assert body["image"]["md5"] == md5(image).hexdigest()
+
+
+def test_app_image_bytes(mocker, tmp_path):
+    get = mocker.patch("requests.get")
+    get.return_value.json.return_value = {"errcode": 0, "access_token": "fake_token"}
+    post = mocker.patch("requests.post")
+    post.return_value.json.return_value = {
+        "errcode": 0,
+        "errmsg": "ok",
+        "media_id": "id",
+    }
+    keys = Keys("pten_keys_example.ini")
+    keys.TOKEN_PATH = tmp_path / "pten_token.json"
+    image = b"\xff\xd8\xff\xe0JPEG"
+    AppMsgSender(keys=keys).send_image(image, touser=["test"])
+    upload, send = post.call_args_list
+    assert upload.kwargs["files"]["file"] == ("image.jpg", image)
+    assert upload.kwargs["params"] == {"type": "image"}
+    body = json.loads(send.kwargs["data"])
+    assert body["image"] == {"media_id": "id"}
+    assert body["touser"] == "test"
+
+
+@pytest.mark.parametrize("suffix", [".jpeg", ".JPG", ".JpEg", ".PNG"])
+def test_image_path_suffix(tmp_path, suffix):
+    path = tmp_path / ("image" + suffix)
+    path.write_bytes(b"sample image")
+    assert is_image(path)
+
+
+@pytest.mark.parametrize("sender_cls", [AppMsgSender, BotMsgSender])
+def test_invalid_image_prevents_send(mocker, sender_cls):
+    sender = sender_cls("pten_keys_example.ini")
+    http_call = mocker.patch.object(sender.api, "http_call")
+    oversized = b"\xff\xd8\xff" + bytes(2 * 1024 * 1024)
+    for image in (None, bytearray(b"invalid"), b"", b"invalid", oversized):
+        with pytest.raises(ValidationError):
+            sender.send_image(image)
+    http_call.assert_not_called()
 
 
 def test_bot_msg_sender_webhook_key(mocker):

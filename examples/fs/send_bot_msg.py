@@ -1,9 +1,11 @@
 """飞书机器人（webhook）发消息示例。
 
 运行前提：[fs] 配置 webhook_key，或构造时直接传入 webhook_key；
-        send_image 和带本地图片的 send_post 还需 [fs] 配置 app_id、app_secret。
+        send_image 和带图片的 send_post 还需 [fs] 配置 app_id、app_secret。
 运行方式：python examples/fs/send_bot_msg.py
 """
+
+from pathlib import Path
 
 from pten.fs_messager import FsBotMsgSender
 
@@ -26,12 +28,16 @@ if __name__ == "__main__":
     )
     print(response)
 
-    # 富文本消息：文字和本地图片显示在同一条消息里
+    # image_path 可传文件路径或已编码的 JPEG/PNG 字节，任选一种
+    image_path = Path("path/to/image.png")
+
+    # 富文本消息：文字和图片显示在同一条消息里
     response = bot.send_post(
-        title="相机截图", content="相机 0", image_path="path/to/image.png"
+        title="相机截图", content="相机 0", image_path=image_path
     )
     print(response)
 
     # 图片消息
-    response = bot.send_image("path/to/image.png")
+    response = bot.send_image(image_path)
+    # response = bot.send_image(image_path.read_bytes())
     print(response)

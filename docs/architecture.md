@@ -43,7 +43,7 @@ pten/
 │   │   ├── __init__.py    # 仅 docstring：import pten.gui 不加载 nicegui
 │   │   ├── app.py         # 两页装配（企业微信 / 飞书机器人发送），import nicegui
 │   │   └── __main__.py    # python -m pten.gui 入口
-│   ├── utils.py           # 公共工具函数（brief_for_log、RateLimiter 等，供包内各模块共享）
+│   ├── utils.py           # 公共工具函数（brief_for_log、RateLimiter、is_valid_image 等，供包内各模块共享）
 │   └── wwcrypt.py         # 回调消息加解密（vendored）
 ├── tests/                 # pytest 测试（conftest.py 会把 src/ 加入 sys.path）
 ├── docs/                  # 教程与架构文档
@@ -80,7 +80,7 @@ pten/
   配置文件查找链 + token/ticket 双层缓存 + 限速器注册表（按凭证共享）
 
 独立模块（不在分层栈上，仅依赖 keys 或无依赖）
-  · utils.py      brief_for_log / RateLimiter 等公共工具（供高层 sender 与 keys 共享，不依赖 keys/base_api）
+  · utils.py      brief_for_log / RateLimiter / is_valid_image 等公共工具（供高层 sender 与 keys 共享，不依赖 keys/base_api）
   · notice.py     Notice / Birthday / LLM / Deepseek / Weather
   · tools/        PypiStats（PyPI 下载量查询）、Jev（TypeSafe AI jev 模型）等工具
   · tools/ai_gateway/  LLM 凭证网关（复用 wwcrypt 信封；详见 §4）

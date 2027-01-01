@@ -10,7 +10,8 @@ import re
 import threading
 import time
 from collections import deque
-from typing import Optional
+from os import PathLike
+from pathlib import Path
 
 from . import logger
 
@@ -77,7 +78,7 @@ def brief_text(text: str, max_len: int = 200) -> str:
 
 def brief_for_log(
     data: dict,
-    masked_keys: Optional[set] = None,
+    masked_keys: set | None = None,
     max_len: int = 500,
 ) -> str:
     """
@@ -103,6 +104,37 @@ def brief_for_log(
 
     text = json.dumps(walk(data), ensure_ascii=False, default=str)
     return brief_text(text, max_len)
+
+
+def image_bytes_filename(data: bytes) -> str | None:
+    """根据图片文件头生成上传文件名，未知编码返回 None。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image.png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image.jpg"
+    return None
+
+
+def is_valid_image(
+    source: str | PathLike[str] | bytes,
+    *,
+    path_suffixes: set[str],
+    max_size: int,
+    min_size: int = 1,
+) -> bool:
+    """路径按扩展名校验，字节按 JPEG/PNG 文件头校验，大小限制包含两端。"""
+    if isinstance(source, bytes):
+        return (
+            min_size <= len(source) <= max_size
+            and image_bytes_filename(source) is not None
+        )
+    try:
+        path = Path(source)
+        if path.suffix.lower() not in path_suffixes or not path.is_file():
+            return False
+        return min_size <= path.stat().st_size <= max_size
+    except (TypeError, ValueError, OSError):
+        return False
 
 
 class RateLimiter:

@@ -10,14 +10,18 @@ Many codes are from “corpwechatbot"
 
 import base64
 from hashlib import md5
+from os import PathLike
 from pathlib import Path
 from typing import NoReturn, Optional
 
 from . import logger
 from .base_api import ValidationError
 from .keys import Keys
-from .utils import brief_for_log
+from .utils import brief_for_log, image_bytes_filename, is_valid_image
 from .wwapi import BOT_API_TYPE, CORP_API_TYPE, BotApi, CorpApi
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+IMAGE_MAX_SIZE = 2 * 1024 * 1024
 
 
 def reply_text(decrypt_data, content):
@@ -39,16 +43,11 @@ def reply_text(decrypt_data, content):
     return sRespData
 
 
-def is_image(image_path: str):
-    p_image = Path(image_path)
-    if not p_image.is_file():
-        return False
-    if p_image.suffix != ".jpg" and p_image.suffix != ".png":
-        return False
-    if p_image.stat().st_size > 2 * 1024 * 1024 or p_image.stat().st_size <= 5:
-        # image no more than 2M
-        return False
-    return True
+def is_image(image_path: str | PathLike[str] | bytes) -> bool:
+    """校验文件路径或内存中的 JPEG/PNG 数据。"""
+    return is_valid_image(
+        image_path, path_suffixes=IMAGE_SUFFIXES, max_size=IMAGE_MAX_SIZE, min_size=6
+    )
 
 
 def is_voice(voice_path: str):
@@ -297,16 +296,20 @@ class BotMsgSender(MsgSender):
         data = {"markdown": {"content": content}}
         return self._send(msg_type="markdown", data=data)
 
-    def send_image(self, image_path=""):
+    def send_image(self, image_path: str | PathLike[str] | bytes = ""):
         """
         发送图片类型，限制大小2M，支持JPG，PNG格式
-        :param image_path: 图片文件路径
+        :param image_path: 图片路径或 JPEG/PNG 字节
         :return: result
         """
         if not is_image(image_path):
             self._validation_error("image_error")
 
-        img_content = Path(image_path).open("rb").read()
+        img_content = (
+            image_path
+            if isinstance(image_path, bytes)
+            else Path(image_path).read_bytes()
+        )
         img_base64 = base64.b64encode(img_content).decode()
         img_md5 = md5(img_content).hexdigest()
         data = {
@@ -403,8 +406,12 @@ class AppMsgSender(MsgSender):
         """
         return "|".join(datas or [])
 
-    def _get_media_id(self, media_type: str, p_media: Path):
-        data = {"file": p_media.open("rb")}
+    def _get_media_id(self, media_type: str, p_media: str | PathLike[str] | bytes):
+        if isinstance(p_media, bytes):
+            data = {"file": (image_bytes_filename(p_media), p_media)}
+        else:
+            path = Path(p_media)
+            data = {"file": (path.name, path.read_bytes())}
         response = self.api.http_call(
             CORP_API_TYPE["MEDIA_UPLOAD"],
             {"type": media_type, "files": data},
@@ -416,14 +423,14 @@ class AppMsgSender(MsgSender):
         self,
         msg_type: str = "",
         data: Optional[dict] = None,
-        media_path: Optional[str] = "",
+        media_path: str | PathLike[str] | bytes = "",
         **kwargs,
     ):
         """
         新的统一内部发送接口，供不同消息推送接口调用
         :param msg_type:
         :param data:
-        :param media_path: 只有需要media id的时候才传入
+        :param media_path: 媒体路径或图片字节
         :param kwargs:
         :return:
         """
@@ -456,10 +463,10 @@ class AppMsgSender(MsgSender):
 
         media_types = {"image", "voice", "video", "file"}
         if msg_type in media_types:
-            media_res = self._get_media_id(msg_type, Path(media_path))
+            media_res = self._get_media_id(msg_type, media_path)
             data[msg_type] = {"media_id": media_res.get("media_id", "")}
         elif msg_type == "mpnews":
-            media_res = self._get_media_id(media_type="image", p_media=Path(media_path))
+            media_res = self._get_media_id(media_type="image", p_media=media_path)
             thumb_media_id = media_res.get("media_id", None)
             data[msg_type]["articles"][0]["thumb_media_id"] = thumb_media_id
 
@@ -507,10 +514,10 @@ class AppMsgSender(MsgSender):
         }
         return self._send(msg_type="markdown", data=data, **kwargs)
 
-    def send_image(self, image_path: str, **kwargs):
+    def send_image(self, image_path: str | PathLike[str] | bytes, **kwargs):
         """
-        发送图片，支持jpg、png、bmp
-        :param image_path: 图片存储路径
+        发送图片，限制大小 2MB
+        :param image_path: 图片路径或 JPEG/PNG 字节
         :return:
         """
         if not is_image(image_path):

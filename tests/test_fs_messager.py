@@ -1,6 +1,6 @@
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
@@ -11,6 +11,27 @@ from pten.keys import Keys
 from .conftest import assert_fs_response, create_fs_mock_response
 
 SAMPLE_IMAGE = Path(__file__).parent / "sample_data" / "sample_image.png"
+
+
+class CustomPath:
+    def __init__(self, value):
+        self.value = value
+
+    def __fspath__(self):
+        return self.value
+
+
+@pytest.fixture(
+    params=[
+        str(SAMPLE_IMAGE),
+        SAMPLE_IMAGE,
+        PurePath(SAMPLE_IMAGE),
+        CustomPath(str(SAMPLE_IMAGE)),
+    ],
+    ids=["str", "Path", "PurePath", "custom-pathlike"],
+)
+def image_path(request):
+    return request.param
 
 
 def test_bot_msg_sender(mocker):
@@ -77,6 +98,33 @@ def test_send_post_with_image(mocker, fs_keys, sender_cls):
         assert send.args[0].endswith("/im/v1/messages?receive_id_type=chat_id")
         assert body["receive_id"] == "oc_group"
         assert json.loads(body["content"]) == post
+
+
+@pytest.mark.parametrize("sender_cls", [FsBotMsgSender, FsAppMsgSender])
+@pytest.mark.parametrize("post", [True, False])
+def test_send_image_bytes(mocker, fs_keys, sender_cls, post):
+    mock_post = mocker.patch("requests.post")
+    mock_post.side_effect = create_fs_mock_response(
+        {"code": 0, "msg": "success", "data": {"image_key": "img_snapshot"}}
+    )
+    sender = sender_cls(keys=fs_keys)
+    image = SAMPLE_IMAGE.read_bytes()
+    if post:
+        sender.send_post(content="CAM 0", image_path=image)
+    else:
+        sender.send_image(image)
+    _, upload, send = mock_post.call_args_list
+    assert upload.kwargs["files"]["image"] == ("image.png", image)
+    assert json.loads(send.kwargs["data"])["msg_type"] == ("post" if post else "image")
+
+
+def test_invalid_image_bytes_prevent_upload(mocker, fs_keys):
+    mock_post = mocker.patch("requests.post")
+    bot = FsBotMsgSender(keys=fs_keys)
+    for image in (b"", b"invalid", b"\xff\xd8\xff" + bytes(10 * 1024 * 1024)):
+        with pytest.raises(ValidationError):
+            bot.send_post(content="CAM 0", image_path=image)
+    mock_post.assert_not_called()
 
 
 def test_bot_send_post_webhook_only(mocker, tmp_path):
@@ -163,9 +211,7 @@ def test_send_post_none_as_empty(mocker, fs_keys):
         {"code": 0, "msg": "success", "data": {"image_key": "img_only"}}
     )
     bot = FsBotMsgSender(keys=fs_keys)
-    assert_fs_response(
-        bot.send_post(title=None, content=None, image_path=SAMPLE_IMAGE)
-    )
+    assert_fs_response(bot.send_post(title=None, content=None, image_path=SAMPLE_IMAGE))
     body = json.loads(mock_post.call_args.kwargs["data"])
     assert body["content"]["post"] == {
         "zh_cn": {"content": [[{"tag": "img", "image_key": "img_only"}]]}
@@ -181,7 +227,7 @@ def test_send_post_upload_error_stops_send(mocker, fs_keys):
     assert mock_post.call_args.args[0].endswith("/im/v1/images")
 
 
-def test_bot_send_image(mocker, fs_keys):
+def test_bot_send_image(mocker, fs_keys, image_path):
     # 机器人发图片：应用身份上传（im/v1/images 取 image_key）→ webhook 发 msg_type=image；
     # 冷路径依次 3 次 POST：tenant_access_token → 上传 → 发送
     mock_post = mocker.patch("requests.post")
@@ -190,7 +236,7 @@ def test_bot_send_image(mocker, fs_keys):
     )
 
     bot = FsBotMsgSender(keys=fs_keys)
-    response = bot.send_image(SAMPLE_IMAGE)
+    response = bot.send_image(image_path)
 
     assert_fs_response(response)
     assert mock_post.call_count == 3
@@ -202,6 +248,18 @@ def test_bot_send_image(mocker, fs_keys):
     assert send_call.args[0].endswith("/bot/v2/hook/" + bot.api.webhook_key)
     body = json.loads(send_call.kwargs["data"])
     assert body == {"msg_type": "image", "content": {"image_key": "img_fake_key"}}
+
+
+@pytest.mark.parametrize("sender_cls", [FsBotMsgSender, FsAppMsgSender])
+@pytest.mark.parametrize(
+    "invalid", [object(), CustomPath(None), CustomPath(b"image.png")]
+)
+def test_invalid_image_path_prevents_upload(mocker, fs_keys, sender_cls, invalid):
+    mock_post = mocker.patch("requests.post")
+    sender = sender_cls(keys=fs_keys)
+    with pytest.raises(ValidationError, match="图片"):
+        sender.send_image(invalid)
+    mock_post.assert_not_called()
 
 
 def test_bot_send_image_without_app_credential(mocker, tmp_path):
@@ -343,7 +401,7 @@ def test_app_msg_sender_no_receive_id(mocker, fs_keys_no_receiver):
     assert mock_post.call_count == 0
 
 
-def test_app_send_image(mocker, fs_keys):
+def test_app_send_image(mocker, fs_keys, image_path):
     # 应用身份发图片：上传（im/v1/images 取 image_key）→ MESSAGE_SEND，content 为 JSON 字符串；
     # 冷路径依次 3 次 POST：tenant_access_token → 上传 → 发送
     mock_post = mocker.patch("requests.post")
@@ -352,7 +410,7 @@ def test_app_send_image(mocker, fs_keys):
     )
 
     app = FsAppMsgSender(keys=fs_keys)
-    response = app.send_image(SAMPLE_IMAGE, receive_id="ou_target")
+    response = app.send_image(image_path, receive_id="ou_target")
 
     assert_fs_response(response)
     assert mock_post.call_count == 3

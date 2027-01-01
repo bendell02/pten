@@ -34,7 +34,7 @@ webhook key 输入框按密码样式显示，缺省预填 `pten_keys.ini` 里配
 ### 2.1 设置配置文件
 配置文件按优先级顺序查找：`keys_filepath` 参数显式指定的路径 → 环境变量 `PTEN_KEYS_FILE` → 当前目录的 `pten_keys.ini` → 用户主目录 `~/.pten/pten_keys.ini`（显式路径和环境变量指向的文件不存在时会直接报错，不做回退）。token 缓存 `pten_token.json` 与最终解析出的配置文件同目录。
 配置文件完整内容请参考[配置文件](#3. 配置文件)，并非所有字段都需要设置，根据自己需要配置即可。  
-比如如果只用企业微信机器人，只需配置 `ww`的`webhook_key`字段即可；飞书机器人发送文本只需配置 `[fs]` 的 `webhook_key`，上传本地图片还需 `app_id` 和 `app_secret`。
+企业微信机器人只需配置 `[ww]` 的 `webhook_key`。飞书机器人发送文本只需配置 `[fs]` 的 `webhook_key`，上传图片还需 `app_id` 和 `app_secret`。
 ```ini
 [ww]
 webhook_key=7ande764-52a4-43d7-a252-05e8abcdb863
@@ -44,7 +44,12 @@ webhook_key=cb46342e-4ecb-436c-b91d-6abcabc8c033e
 ```
 
 ### 2.2 企业微信机器人
+
+企业微信机器人和应用的 `send_image()` 都可以通过 `image_path` 传入文件路径或已编码的 JPEG/PNG 字节（`bytes`），图片最大 2 MB。传入字节时，pten 只检查文件头和大小，不验证图片能否完整解码。
+
 ```python
+from pathlib import Path
+
 from pten.wwmessager import BotMsgSender
 
 bot = BotMsgSender() # 默认使用 pten_keys.ini 配置文件
@@ -57,9 +62,10 @@ response = bot.send_text("hello world")
 markdown_content = '<font color="info">Hello world</font>'
 response = bot.send_markdown(markdown_content)
 
-# 发送图片消息
-image_path = "sample_image.png"
-response = bot.send_image(image_path)
+# 按路径或字节发送图片，任选一种
+image_path = Path("sample_image.png")
+response = bot.send_image(image_path=image_path)
+# response = bot.send_image(image_path=image_path.read_bytes())
 
 # 还可发送语音消息、图文消息、文件消息等
 ```
@@ -413,9 +419,13 @@ app_jsapi_ticket = api.get_app_jsapi_ticket()
 
 `FsBotMsgSender` 通过 webhook 向群聊发消息，`FsAppMsgSender` 以应用身份向指定用户或群聊发消息。两者都支持 `send_post(title="", content="", image_path=None)`，应用还接受 `receive_id` 和 `receive_id_type`，省略时使用 `[fs]` 中的默认接收者。
 
-`content` 可以是纯文本或飞书原生的二维段落列表，例如 `[[{"tag": "text", "text": "你好"}]]`。传入 `image_path` 时，pten 会用 `[fs]` 的 `app_id` 和 `app_secret` 上传本地图片（≤10 MB），将图片作为最后一段，整条消息只发送一次。
+`content` 可以是纯文本或飞书原生的二维段落列表，例如 `[[{"tag": "text", "text": "你好"}]]`。传入图片时，`send_post()` 会将图片追加为最后一段，整条消息只发送一次。
+
+飞书机器人和应用的 `send_image()`、`send_post()` 都可以通过 `image_path` 传入文件路径或已编码的 JPEG/PNG 字节（`bytes`），图片最大 10 MB。两种方式都需要 `[fs]` 的 `app_id` 和 `app_secret` 来上传图片。传入字节时，pten 只检查文件头和大小，不验证图片能否完整解码。
 
 ```python
+from pathlib import Path
+
 from pten.fs_messager import FsAppMsgSender, FsBotMsgSender
 
 bot = FsBotMsgSender()  # 默认使用 pten_keys.ini，读取 [fs] 的 webhook_key
@@ -427,7 +437,8 @@ response = bot.send_text("hello world")
 response = bot.send_card(title="构建通知", content="**build #123** 成功", template="green")
 
 # 机器人和应用任选一种发送方式
-response = bot.send_post(title="相机截图", content="相机 0", image_path="snapshot.png")
+image_bytes = Path("snapshot.png").read_bytes()
+response = bot.send_post(title="相机截图", content="相机 0", image_path=image_bytes)
 # response = FsAppMsgSender().send_post(content="相机 0", image_path="snapshot.png", receive_id="ou_xxx")
 ```
 
